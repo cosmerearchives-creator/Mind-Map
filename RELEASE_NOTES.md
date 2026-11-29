@@ -1,3 +1,8 @@
+# Archives of Arcanum 0.18.5 — Android background sync and faster shared updates
+
+- Android Sync now can continue when the screen locks or you switch apps. The sync notification offers Cancel, and saved transfer checkpoints can be reused after interruption.
+- Small edits reach collaborators faster. A freshly joined device can send just the changed Boards when it has verified the shared workspace. Foreground devices check for changes every 1.5 seconds.
+
 # Archives of Arcanum 0.18.4 — Drive download progress
 
 - Live sync distinguishes incoming download bytes from verified parts.
