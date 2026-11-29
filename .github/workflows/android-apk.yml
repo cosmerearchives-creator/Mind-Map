@@ -1,7 +1,7 @@
 name: Build and publish Mind-Map APK
 on:
   push:
-    branches: [main, fix/canvas-interaction-performance, feature/sticky-relationships-progress, feature/arcanum-sharing]
+    branches: [main, fix/canvas-interaction-performance, feature/sticky-relationships-progress, feature/arcanum-sharing, feature/android-background-sync]
     paths:
       - 'app/**'
       - 'windows/**'

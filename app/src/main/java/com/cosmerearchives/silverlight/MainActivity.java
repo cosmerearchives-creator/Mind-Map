@@ -42,6 +42,9 @@ public class MainActivity extends Activity {
     private DriveSync driveSync;
     private BackupFiles backupFiles;
     private SyncDiagnosticSave syncDiagnosticSave;
+    private BackgroundSyncService.Session backgroundSync;
+    private static final int SYNC_NOTIFICATIONS = 508;
+    private Runnable startAfterNotificationPermission;
     private ArcanumShare arcanumShare;
 
     @Override public void onCreate(Bundle state) {
@@ -84,6 +87,36 @@ public class MainActivity extends Activity {
         backupFiles = new BackupFiles(this);
         syncDiagnosticSave = new SyncDiagnosticSave(this);
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(webView, "ArcanumBackgroundSync", java.util.Collections.singleton("https://appassets.androidplatform.net"),
+                (view, message, origin, mainFrame, proxy) -> {
+                    if (!mainFrame || !"https://appassets.androidplatform.net".equals(origin.toString())) return;
+                    try {
+                        JSONObject request = new JSONObject(message.getData());
+                        String id = request.getString("id");
+                        if (!id.matches("[a-f0-9-]{36}")) return;
+                        String operation = request.getString("op");
+                        if ("begin".equals(operation) && backgroundSync == null && startAfterNotificationPermission == null) {
+                            Runnable begin = () -> backgroundSync = BackgroundSyncService.begin(this, id, status -> {
+                                if ("interrupted".equals(status)) backgroundSync = null;
+                                try { proxy.postMessage(new JSONObject().put("id", id).put("status", status).toString()); }
+                                catch (Exception ignored) { /* The WebView may have closed. */ }
+                            });
+                            if (Build.VERSION.SDK_INT >= 33
+                                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                                && !getPreferences(MODE_PRIVATE).getBoolean("syncNotificationAsked", false)) {
+                                startAfterNotificationPermission = begin;
+                                getPreferences(MODE_PRIVATE).edit().putBoolean("syncNotificationAsked", true).apply();
+                                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, SYNC_NOTIFICATIONS);
+                            } else begin.run();
+                        } else if (backgroundSync != null && backgroundSync.matches(id)) {
+                            if ("progress".equals(operation)) backgroundSync.progress(request.optString("stage"));
+                            if ("finish".equals(operation)) {
+                                backgroundSync.finish();
+                                backgroundSync = null;
+                            }
+                        }
+                    } catch (Exception ignored) { /* Ignore invalid bridge messages. */ }
+                });
             WebViewCompat.addWebMessageListener(webView, "ArcanumSyncDiagnostics", java.util.Collections.singleton("https://appassets.androidplatform.net"),
                 (view, message, origin, mainFrame, proxy) -> {
                     if (!mainFrame || !"https://appassets.androidplatform.net".equals(origin.toString())) return;
@@ -245,11 +278,21 @@ public class MainActivity extends Activity {
         });
     }
     @Override protected void onPause() { if(backupFiles!=null)backupFiles.pause(); super.onPause(); }
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == SYNC_NOTIFICATIONS && startAfterNotificationPermission != null) {
+            Runnable begin = startAfterNotificationPermission;
+            startAfterNotificationPermission = null;
+            begin.run();
+        }
+    }
     @Override protected void onResume() {
         super.onResume();
         if (webView != null) webView.evaluateJavascript("window.dispatchEvent(new Event('silverlight-resume'))", null);
     }
     @Override protected void onDestroy() {
+        startAfterNotificationPermission = null;
+        if (backgroundSync != null) backgroundSync.finish();
         if (backupFiles != null) backupFiles.close();
         if (syncDiagnosticSave != null) syncDiagnosticSave.close();
         if (driveSync != null) driveSync.close();
