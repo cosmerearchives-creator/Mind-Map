@@ -10,11 +10,11 @@ console.log('PASS: adaptive forks split and regroup, nearest-side anchors, manua
 // Exercise the real automatic-sync orchestration: cleanup follows persistence,
 // and never sends a progress callback through the native structured-clone bridge.
 (async()=>{const vm=require('node:vm'),fs=require('node:fs');for(const fail of [false,true]){
- let cycle,pruned=0,writes=0;const state={boards:[]},initial={...meta,account:'a',enabled:true,version:1,records:[],seen:[]};
+ let cycle,pruned=0,durableMeta;const state={boards:[]},initial={...meta,account:'a',enabled:true,version:1,records:[],seen:[]};
  const auto={capture:m=>structuredClone(m),merge:r=>r,projection:()=>({workspace:state,missing:[],conflicts:[]}),observed:m=>m};
  const sandbox={window:{addEventListener(){}},document:{visibilityState:'visible',querySelector(selector){return selector==='#driveSync'?{dataset:{},setAttribute(){}}:null},addEventListener(){}},navigator:{onLine:true},setInterval(){return 1},clearInterval(){},Date,console,SilverlightRetention:P,SilverlightAssets:{clone:structuredClone,intern:x=>x,resolveReferences:x=>x,fingerprint:JSON.stringify,syncFingerprint:JSON.stringify},SilverlightSync:{revision:async()=>meta.published,workspace:w=>w},SilverlightAuto:auto,SilverlightTasks:{run:async(op,{method,values})=>auto[method](...values)},SilverlightSyncDiagnostics:{STAGES:{},create:()=>({stage(){},begin(){},finish(){},snapshot(){return null}})},SilverlightLiveScheduler:{create:fn=>(cycle=fn,{request(){},cancel(){}})}};
  vm.runInNewContext(fs.readFileSync(require.resolve('../app/src/main/assets/auto-sync.js'),'utf8'),sandbox);
- const app={getState:()=>state,ready:()=>true,canSync:()=>true,readSync:async()=>structuredClone(initial),writeSync:async()=>{writes++;if(fail)throw Error('storage failed')}};
- const transport={isManualBusy:()=>false,list:async()=>files,request:async(op,args)=>{structuredClone(args);if(op==='session')return {connected:true,accountId:'a'};if(op==='prune'){assert.ok(writes>=3);pruned++;return {removed:true}}throw Error('Unexpected '+op)}};
+ const app={getState:()=>state,ready:()=>true,canSync:()=>true,readSync:async()=>structuredClone(initial),writeSync:async(_workspace,metadata)=>{if(fail)throw Error('storage failed');durableMeta=structuredClone(metadata)}};
+ const transport={isManualBusy:()=>false,list:async()=>files,request:async(op,args)=>{structuredClone(args);if(op==='session')return {connected:true,accountId:'a'};if(op==='prune'){assert.ok(durableMeta?.lastSynced);assert.equal(durableMeta.publishedFile,'f0');pruned++;return {removed:true}}throw Error('Unexpected '+op)}};
  await sandbox.window.installAutoSync(app,transport).start();await cycle();assert.equal(pruned,fail?0:5);
  }console.log('PASS: real sync cleanup follows durable completion, failed writes prevent deletion, native cleanup messages contain no callbacks.');})().catch(e=>{console.error(e);process.exit(1)});
