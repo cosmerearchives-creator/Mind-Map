@@ -84,6 +84,7 @@ public class BackgroundSyncTest {
                       throw Error(op);
                     }
                   });
+                  await test.start();
                   document.querySelector('#driveSync').click();
                   document.querySelector('#autoSyncPanel').remove();
                   document.querySelector('#autoNow')?.remove();
@@ -93,7 +94,6 @@ public class BackgroundSyncTest {
                     synthetic.reply=JSON.parse(event.data).status;
                     receive(event);
                   };
-                  await test.start();
                   window.syntheticReady=true;
                 })().catch(error=>window.syntheticError=error.message)
                 """);
@@ -136,6 +136,7 @@ public class BackgroundSyncTest {
     private static void start(Activity activity, String mode, int count) throws Exception {
         await(activity, "document.visibilityState", "\"visible\"");
         evaluate(activity, "synthetic.mode='"+mode+"'; document.querySelector('#autoNow').click(); synthetic.allowed=true");
+        await(activity, "synthetic.reply", "\"started\"");
         await(activity, "synthetic.entered === "+count, "true");
     }
 

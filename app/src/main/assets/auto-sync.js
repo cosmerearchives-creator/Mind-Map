@@ -111,6 +111,14 @@ const recordClocks=records=>Object.fromEntries(records.map(r=>[r.id,JSON.stringi
 const recordRevision=records=>core.revision(recordClocks(records));
 async function call(op,args={}){checkBackground();return transport.request(op,{...args,checkContinue:checkBackground,silent:true,expectedAccount:meta.account,onProgress:transferProgress})}
 function available(){checkBackground();return app.ready()&&app.canSync()&&(document.visibilityState!=='hidden'||canRunHidden())&&!transport.isManualBusy()}
+function waitForWorkspace(){
+ diagnostic.finish('waiting');
+ if(backgroundSync?.active){
+  endBackground();
+  status('Pending','Finish the open editor or workspace operation to continue syncing.');
+ }
+ schedule(1000);
+}
 async function compactIfQuiet(){
  if(!transport.optimized?.()||(meta.incrementalUploads||0)<49||Date.now()-lastEditAt<15000)return;
  const stamp=generation,expected=state(),snapshot=await crdt.envelope(meta,app.getState());
@@ -144,7 +152,7 @@ async function cycle(){
  if(running||!meta?.enabled)return;
  if(resolving){schedule(1000);return}
  if(backgroundSync?.stop){endBackground();return}
- if(!available()){schedule(1000);return}if(!navigator.onLine){status('Offline','Changes stay saved on this device');if(backgroundSync?.active)endBackground();scheduler.cancel();schedule(15000);return}
+ if(!available()){if(backgroundSync?.active)waitForWorkspace();else schedule(1000);return}if(!navigator.onLine){status('Offline','Changes stay saved on this device');if(backgroundSync?.active)endBackground();scheduler.cancel();schedule(15000);return}
  running=true;try{
   if(generation!==cleanGeneration||!recordDigest)diagnostic.begin();diagnostic.stage('session');
   // Every native data request still verifies expectedAccount. Avoid redundant authorization on each poll.
@@ -171,7 +179,7 @@ async function cycle(){
   }
   const known=new Set(meta.files),remote=[];let cloudHashes=[];
   for(const file of [...files].sort((a,b)=>String(b.createdTime).localeCompare(String(a.createdTime)))){if(known.has(file.id))continue;diagnostic.stage('download');const result=await call('download',{fileId:file.id,objectResult:true,lazyResult:true,dataset:meta.dataset});const snapshot=(typeof result.snapshot==='string'?JSON.parse(result.snapshot):result.snapshot),records=await crdt.verify(snapshot,meta.dataset);diagnostic.stage('hash');remote.push(...records);cloudHashes.push(await recordRevision(records));known.add(file.id);for(const covered of snapshot.auto.coveredFiles||[])known.add(covered)}
-  if(!available()||!meta.enabled){diagnostic.finish('waiting');schedule(1000);return}
+  if(!available()||!meta.enabled){waitForWorkspace();return}
   // Capture intervening edits before learning remote clocks; they are concurrent, not overwrites.
   diagnostic.stage('capture');
   const current=clone(app.getState());let expected=state(),next=await captureSaved(meta,current);if(next.bootstrap){const stamp=generation;next=await crdt.join(next,current,remote);delete next.bootstrap;capturedGeneration=stamp;fullCapture=false;for(const [id,at]of dirtyBoards)if(at<=stamp)dirtyBoards.delete(id)}else if(remote.length)next.records=await mergeChanged(next.records,remote);next.files=[...known];
@@ -182,7 +190,7 @@ async function cycle(){
    for(const id of protectedIds){const local=current.boards.find(b=>b.id===id),remote=incoming.boards.find(b=>b.id===id);if(SilverlightAssets.fingerprint(local||null)!==SilverlightAssets.fingerprint(remote||null)){next.deferred=true;incoming.boards=incoming.boards.filter(b=>b.id!==id);if(local)incoming.boards.push(local)}}
    if(!localOnly)next=changedRemote?await observeChanged(next,incoming,protectedIds,changedRemote):await crdt.observed(next,incoming,protectedIds)}
   next.missing=projected.missing;next.conflicts=projected.conflicts;
-  if(!available()){diagnostic.finish('waiting');schedule(1000);return}
+  if(!available()){waitForWorkspace();return}
   await persist(next,incoming&&SilverlightAssets.fingerprint(current.boards)!==SilverlightAssets.fingerprint(incoming.boards)?incoming:null,expected);
   diagnostic.stage('hash');const digestGeneration=capturedGeneration,digest=await recordRevision(meta.records);
   if(cloudHashes.includes(digest)&&(meta.published!==digest||!meta.publishedRecords)){
@@ -199,7 +207,9 @@ async function cycle(){
   if(meta.missing?.length||meta.conflicts?.length)status('Needs attention','Conflicting BOARD versions are preserved; open the cloud menu');else if(stillPending)status('Pending');else settled();
   if(meta.cleanupEnabled&&!meta.incrementalHistory&&meta.publishedFile&&!stillPending){try{const retentionFiles=await transport.list({silent:true,expectedAccount:meta.account,dataset:meta.dataset});for(const file of SilverlightRetention.candidates(retentionFiles,meta)){await transport.request('prune',{silent:true,expectedAccount:meta.account,fileId:file.id,replacementId:meta.publishedFile,dataset:meta.dataset,device:meta.device,revision:meta.publishedRevision})}}catch{message='Sync completed; old-copy cleanup will retry after the next upload.'}}
   checkBackground();
-  acceptCursor();diagnostic.finish(meta.conflicts?.length||meta.missing?.length?'attention':'complete');
+  acceptCursor();
+  if(meta.deferred&&backgroundSync?.active){waitForWorkspace();return}
+  diagnostic.finish(meta.conflicts?.length||meta.missing?.length?'attention':'complete');
   const pending=stillPending||generation!==cleanGeneration;
   if(backgroundSync?.active&&!pending)endBackground();
   schedule(pending?EDIT_DELAY:LIVE_POLL);
