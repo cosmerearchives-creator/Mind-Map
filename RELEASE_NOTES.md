@@ -1,3 +1,9 @@
+# Archives of Arcanum 0.18.6 — large workspace performance
+
+- Selecting Stickies on dense Boards takes less time. Home search and startup do less repeated work when a workspace contains many Boards.
+- Drive sync prepares linked Boards more efficiently and uses less temporary memory during transfers. Large syncs can still briefly interrupt editing.
+- In a Windows WebView2 test with 500 visible rich Stickies, the 95th-percentile frame interval during selection fell from 67 ms to 33 ms.
+
 # Archives of Arcanum 0.18.5 — Android background sync and faster shared updates
 
 - Android Sync now can continue when the screen locks or you switch apps. The sync notification offers Cancel, and saved transfer checkpoints can be reused after interruption.

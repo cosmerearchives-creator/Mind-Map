@@ -163,8 +163,9 @@ final class DriveSync {
                     String boundary = "silverlight_"+UUID.randomUUID();
                     byte[] head = ("--"+boundary+"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"+metadata+"\r\n--"+boundary+"\r\nContent-Type: application/json\r\n\r\n").getBytes(StandardCharsets.UTF_8);
                     byte[] tail = ("\r\n--"+boundary+"--\r\n").getBytes(StandardCharsets.UTF_8);
-                    ByteArrayOutputStream body = new ByteArrayOutputStream();body.write(head);body.write(content);body.write(tail);
-                    JSONObject uploaded=new JSONObject(call("POST","https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,md5Checksum,size",body.toByteArray(),"multipart/related; boundary="+boundary));
+                    JSONObject uploaded=new JSONObject(call("POST",
+                        "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,md5Checksum,size",
+                        null, "multipart/related; boundary="+boundary, head, content, tail));
                     byte[] digest=java.security.MessageDigest.getInstance("MD5").digest(content);StringBuilder expected=new StringBuilder();for(byte b:digest)expected.append(String.format("%02x",b & 255));
                     if(!expected.toString().equals(uploaded.optString("md5Checksum"))||uploaded.optLong("size",-1)!=content.length){String failed=uploaded.optString("id");if(failed.matches("[A-Za-z0-9_-]+"))try{call("DELETE",API+"/"+failed,null,null);}catch(Exception ignored){}throw new Exception("Drive upload checksum or byte count was not confirmed. Local data is unchanged.");}
                     return uploaded;
@@ -194,21 +195,28 @@ final class DriveSync {
         String read(String file) throws Exception {
             for (int attempt = 0; ; attempt++) {
                 try {
-                    return call("GET", API+"/"+file+"?alt=media", null, null, this);
+                    return call("GET", API+"/"+file+"?alt=media", this, null);
                 } catch (SocketTimeoutException error) {
                     if (attempt != 0) throw new SocketTimeoutException("Drive download timed out after retrying an idle request.");
                 }
             }
         }
     }
-    private String call(String method,String address,byte[] body,String contentType) throws Exception {
-        return call(method, address, body, contentType, null);
-    }
-    private String call(String method,String address,byte[] body,String contentType, DownloadProgress progress) throws Exception {
+    private String call(String method, String address, DownloadProgress progress, String contentType,
+                        byte[]... bodyParts) throws Exception {
         HttpURLConnection connection=(HttpURLConnection)new URL(address).openConnection();
         connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(15000);connection.setReadTimeout(progress == null ? 120000 : 60000);connection.setRequestMethod(method);connection.setRequestProperty("Authorization","Bearer "+token);
         try {
-            if(body!=null){connection.setDoOutput(true);connection.setRequestProperty("Content-Type",contentType);connection.setFixedLengthStreamingMode(body.length);try(java.io.OutputStream output=connection.getOutputStream()){output.write(body);}}
+            if(bodyParts.length>0){
+                long length=0;
+                for(byte[] part:bodyParts)length+=part.length;
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type",contentType);
+                connection.setFixedLengthStreamingMode(length);
+                try(java.io.OutputStream output=connection.getOutputStream()){
+                    for(byte[] part:bodyParts)output.write(part);
+                }
+            }
             int code=connection.getResponseCode();
             if(code==401){String expired=token;token=null;Identity.getAuthorizationClient(activity).clearToken(ClearTokenRequest.builder().setToken(expired).build());throw new Exception("Google session expired. Connect Google and retry.");}
             if(code==403)throw new Exception("Google Drive access was refused. Check Drive API, consent test users, scope and available storage.");

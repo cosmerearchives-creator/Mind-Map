@@ -1,12 +1,30 @@
 const assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs'),A=require('../app/src/main/assets/assets-core.js');
 const workspace=()=>({boards:[{id:'a',title:'A',cards:[]}],active:'a',tabs:['a'],views:{a:{x:0,y:0,scale:1}}});
 (async()=>{
+ // Follow current, retained and mirrored links, including cycles, once per reached record.
+ const auto=require('../app/src/main/assets/auto-sync-core.js');
+ let visits=0;
+ const records=Array.from({length:1000},(_,i)=>({
+  id:'b'+i,
+  get versions(){
+   visits++;
+   return [{board:{cards:[{kind:'nested',boardId:'b'+((i+1)%1000)}]},
+    previous:{cards:[],unsorted:[{mirror:{projectId:'retained'}}]}}];
+  }
+ }));
+ records.push({id:'retained',versions:[]},{id:'unrelated',versions:[]});
+ const linked=auto.linkedBoardIds(records,['b0']);
+ assert.equal(linked.size,1001);
+ assert.ok(linked.has('retained')&&!linked.has('unrelated'));
+ assert.equal(visits,1000);
  const w=workspace(),fingerprint=A.syncFingerprint(w);w.views.a.x=500;w.tabs=[];w.active=null;assert.equal(A.syncFingerprint(w),fingerprint);w.boards[0].title='Actual edit';assert.notEqual(A.syncFingerprint(w),fingerprint);
  // Exercise the real application commit callback, including navigation changes during preparation.
  const html=fs.readFileSync('app/src/main/assets/index.html','utf8').replace(/\r\n/g,'\n'),source=html.slice(html.indexOf(' writeSync:')+11,html.indexOf('\n',html.indexOf(' writeSync:'))).replace(/,$/,'');
  let writes=[],beforeCommit=()=>{};const context={state:workspace(),databaseReady:true,backupBusy:false,database:{},savePending:false,workspaceDurable:true,saveSequence:0,saveDelay:null,restoringWorkspace:false,history:[],future:[],selection:null,screen:'board',savedBoardBodies:new Map(),codexController:null,paintSession:null,gesture:null,protectedSyncBoards:()=>[],SilverlightAssets:A,SilverlightSync:{workspace:A.clone},SilverlightStickyLayout:{board:()=>false},SilverlightAssetStore:{write:async(db,entries,guard)=>{writes=entries;beforeCommit();guard()}},document:{querySelector:()=>({inert:false})},localStorage:{removeItem(){}},KEY:'legacy',id:()=> 'recovery',clearTimeout(){},localSaveComplete(){},saveNavigation(){},render(){},save(){},setTimeout(){},persistLocal(){}};
+ let clones=0;context.SilverlightAssets={...A,clone:value=>{clones++;return A.clone(value)}};
  const commit=vm.runInNewContext('('+source+')',context);
  await commit(null,{records:[]},A.syncFingerprint(context.state));assert.deepEqual(Array.from(writes,e=>e[0]),['auto-sync-meta'],'durable workspace is not repacked for a metadata-only save');
+ assert.equal(clones,0,'a metadata-only sync does not copy the workspace');
  context.workspaceDurable=false;await commit(null,{},A.syncFingerprint(context.state));assert.ok(writes.some(e=>e[0]==='main'),'a workspace without confirmed durability is never omitted');context.workspaceDurable=true;
  context.savePending=true;await commit(null,{},A.syncFingerprint(context.state));assert.ok(writes.some(e=>e[0]==='main'),'pending local edits are committed atomically with sync');context.savePending=false;
  beforeCommit=()=>{context.state.views.a.x=812;context.state.active=null;context.state.tabs=[]};const incoming=workspace();incoming.boards[0].title='Remote';await commit(incoming,{},A.syncFingerprint(context.state));assert.equal(context.state.views.a.x,812);assert.equal(context.state.active,null);assert.equal(context.state.boards[0].title,'Remote');assert.ok(writes.some(e=>e[0].startsWith('drive-recovery-')));

@@ -1,5 +1,10 @@
 const assert=require('node:assert/strict'),A=require('../app/src/main/assets/assets-core.js'),core=require('../app/src/main/assets/sync-core.js'),capacity=require('../app/src/main/assets/storage-capacity.js');
 (async()=>{
+ for(const s of ['','plain / ASCII','quotes " and \\','\b\t\n\f\r\0','\u007f','résumé','漢字','😀','\ud800','\udc00']){
+  const bytes=Buffer.byteLength(JSON.stringify(s));
+  assert.equal(A.logicalSize(s),bytes);
+  assert.equal(A.logicalSize({[s]:s}),4+2*bytes);
+ }
  assert.equal(capacity.assess(1,null).known,false);
  assert.equal(capacity.assess(100,{usage:950,quota:1000}).blocked,true);
  assert.equal(capacity.assess(100,{usage:0,quota:1024*1024*1024}).blocked,false);

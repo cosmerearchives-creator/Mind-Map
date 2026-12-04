@@ -7,7 +7,15 @@ function raw(){return byId(app.state().active)}
 function prefs(id){if(!preferences.has(id)){let saved={};try{saved=JSON.parse(localStorage.getItem('silverlight.codex.view.'+id))||{}}catch{}const columns=Array.isArray(saved.columns)&&saved.columns.length===3&&new Set(saved.columns).size===3&&saved.columns.every(c=>['reading','notes','canvas'].includes(c))?saved.columns:['reading','notes','canvas'];preferences.set(id,{includeEarlier:saved.includeEarlier===true,noteLimit:200,mode:saved.mode==='codex'?'codex':'board',readingMode:saved.readingMode==='pages'?'pages':'scroll',canvasTarget:typeof saved.canvasTarget==='string'?saved.canvasTarget:null,anchor:Math.max(0,Number(saved.anchor)||0),fontSize:[16,18,20,22,24,28].includes(saved.fontSize)?saved.fontSize:20,theme:['paper','white','night'].includes(saved.theme)?saved.theme:'paper',columns,widths:Object.fromEntries(['reading','notes','canvas'].map(c=>[c,Math.max(15,Math.min(70,Number(saved.widths?.[c])||33.33))]))})}return preferences.get(id)}
 function remember(id){try{localStorage.setItem('silverlight.codex.view.'+id,JSON.stringify(prefs(id)))}catch{}}
 function researchId(entry){return entry?info(entry).codexResearchId:null}
-function canvasBoardId(id){const b=byId(id);if(b&&info(b).codexRole==='entry'&&byId(researchId(b))){const target=prefs(id).canvasTarget;if(target&&byId(target)&&SilverlightNavigation.ancestors(app.state().boards,target).some(parent=>parent.id===researchId(b)))return target;return researchId(b)}return id}
+function canvasBoardId(id){
+ const b=byId(id);
+ if(!b||SilverlightAssets.codexRole(b)!=='entry')return id;
+ const research=researchId(b);
+ if(!byId(research))return id;
+ const target=prefs(id).canvasTarget;
+ if(target&&byId(target)&&SilverlightNavigation.ancestors(app.state().boards,target).some(parent=>parent.id===research))return target;
+ return research;
+}
 function bookFor(entry){if(!entry)return null;if(info(entry).codexRole==='book')return entry;return SilverlightNavigation.ancestors(app.state().boards,entry.id).reverse().find(b=>info(b).codexRole==='book')||null}
 function chapters(book){return (book?.cards||[]).filter(c=>c.codexEntryLink&&c.kind==='nested').map(c=>byId(c.boardId)).filter(b=>b&&info(b).codexRole==='entry').sort((a,b)=>info(a).codexOrdinal-info(b).codexOrdinal)}
 function navigateChapter(entry,offset=null,mode=null){if(mode)prefs(entry.id).mode=mode;if(offset!==null)prefs(entry.id).anchor=Math.max(0,Math.min(entry.codexEntry.text.length,offset));remember(entry.id);app.navigate(entry.id)}

@@ -1,15 +1,21 @@
 /* Verified sparse transfers layered over the legacy backup/restore transport. */
 window.installFastAssetTransfer=function(legacy,raw,list,options){'use strict';options=options||{};
  const A=SilverlightAssets,D=SilverlightDelta,heads=new Map(),documents=new Map(),scopes=new Map(),catalogs=new Map(),verified=new WeakSet();
- function remember(key,entry){if(A.logicalSize(entry.document)>32*1024*1024)return;documents.delete(key);documents.set(key,entry);while(documents.size>2)documents.delete(documents.keys().next().value)}
+ function remember(cache,key,entry,limit){
+  cache.delete(key);
+  cache.set(key,entry);
+  while(cache.size>limit)cache.delete(cache.keys().next().value);
+ }
  const hash=x=>A.stream.hashJSON(x,true),partition=args=>(args.expectedAccount||'')+':'+(args.dataset||'');
  const get=async(args,key)=>options.cache?.get(args.expectedAccount||'',key);
  const put=async(args,key,value)=>options.cache?.put(args.expectedAccount||'',key,value);
  function scopeKey(snapshot){return A.hash(JSON.stringify((snapshot.auto?.records||[]).map(r=>r.id).sort()))}
- function keepScope(key,entry){if(A.logicalSize(entry.document)>32*1024*1024)return;scopes.delete(key);scopes.set(key,entry);while(scopes.size>4)scopes.delete(scopes.keys().next().value)}
  async function saveCatalog(args,assets){const key=partition(args),previous=catalogs.get(key)||{},all=new Map(Object.entries(previous));for(const [id,entry]of Object.entries(assets)){all.delete(id);all.set(id,entry)}while(all.size>4096)all.delete(all.keys().next().value);let value=Object.fromEntries(all);if(A.logicalSize(value)>4*1024*1024)return;catalogs.set(key,value);if(D.equal(previous,value))return;await put(args,'assets:'+args.dataset,{assets:value,checksum:await hash(value)})}
  async function basis(args,id){const saved=await get(args,id);if(!saved?.cacheDocument)return saved;const entry=await get(args,'document:'+saved.fileId);return entry?.fileId===saved.fileId&&entry.documentHash===saved.documentHash?entry:null}
- async function saveEntry(args,entry,scope){verified.add(entry);heads.set(partition(args),entry);remember(partition(args)+':'+entry.fileId,entry);keepScope(partition(args)+':'+scope,entry);const alias={cacheDocument:true,fileId:entry.fileId,documentHash:entry.documentHash},writes=[['document:'+entry.fileId,entry],['head:'+args.dataset,alias],['scope:'+args.dataset+':'+scope,alias]];if(options.cache?.putMany)await options.cache.putMany(args.expectedAccount||'',writes);else for(const [id,value]of writes)await put(args,id,value)}
+ async function saveEntry(args,entry,scope){verified.add(entry);heads.set(partition(args),entry);if(A.logicalSize(entry.document)<=32*1024*1024){
+  remember(documents,partition(args)+':'+entry.fileId,entry,2);
+  remember(scopes,partition(args)+':'+scope,entry,4);
+ }const alias={cacheDocument:true,fileId:entry.fileId,documentHash:entry.documentHash},writes=[['document:'+entry.fileId,entry],['head:'+args.dataset,alias],['scope:'+args.dataset+':'+scope,alias]];if(options.cache?.putMany)await options.cache.putMany(args.expectedAccount||'',writes);else for(const [id,value]of writes)await put(args,id,value)}
  const checkpoint=()=>{const e=Error('Checkpoint deferred for saved edits.');e.deferred=true;throw e};
  async function batch(jobs,args){const out=[],wire={silent:args.silent,expectedAccount:args.expectedAccount};for(let at=0;at<jobs.length;at+=3){args.checkContinue?.();if(args.shouldContinue&&!args.shouldContinue())checkpoint();const group=jobs.slice(at,at+3);if(group.length===1)out.push(await raw(group[0].op,{...wire,...group[0].args},args.onProgress));else{const r=await raw('batch',{...wire,requests:group.map(j=>({op:j.op,...j.args}))},args.onProgress);if(r.results?.length!==group.length)throw Error('Incomplete transfer batch.');for(const item of r.results){if(item.error)throw Error(item.error);out.push(item.result)}}}return out}
  async function pack(value,known){const assets={},data={},seen=new Map();let visited=0,yieldAt=performance.now();
@@ -58,7 +64,7 @@ window.installFastAssetTransfer=function(legacy,raw,list,options){'use strict';o
    const {checksum,...signed}=manifest;if(await hash(signed)!==checksum||manifest.auto?.dataset!==args.dataset&&args.dataset||manifest.originalFormat!=='silverlight-auto-v1'||!Array.isArray(manifest.assetIds))throw Error('Sync manifest checksum or workspace mismatch.');chain.push({id,manifest});if(!manifest.base)break;id=manifest.base.id;
   }
   while(chain.length){const {id,manifest:m}=chain.pop();let payload=m.payload;if(m.documentParts){const parser=new A.stream.Parser();await readParts(m.documentParts,text=>parser.write(text));payload=parser.finish()}
-   if(m.base&&(!base||base.documentHash!==m.base.hash))throw Error('Sync delta base checksum mismatch.');const document=m.base?D.apply(base.document,payload):payload;if(await hash(document)!==m.documentHash)throw Error('Reconstructed sync checksum failed.');const assets={...(m.base?base.assets:{}),...m.assets};if(m.assetIds.some(k=>!assets[k]||!/^[a-f0-9]{64}$/.test(k)))throw Error('A sync image entry is missing.');base={fileId:id,document,documentHash:m.documentHash,assets,depth:m.depth||0,at:Date.now()};verified.add(base);remember(cacheKey(id),base);await put(args,'document:'+id,base);
+   if(m.base&&(!base||base.documentHash!==m.base.hash))throw Error('Sync delta base checksum mismatch.');const document=m.base?D.apply(base.document,payload):payload;if(await hash(document)!==m.documentHash)throw Error('Reconstructed sync checksum failed.');const assets={...(m.base?base.assets:{}),...m.assets};if(m.assetIds.some(k=>!assets[k]||!/^[a-f0-9]{64}$/.test(k)))throw Error('A sync image entry is missing.');base={fileId:id,document,documentHash:m.documentHash,assets,depth:m.depth||0,at:Date.now()};verified.add(base);if(A.logicalSize(base.document)<=32*1024*1024)remember(documents,cacheKey(id),base,2);await put(args,'document:'+id,base);
   }
   let snapshot;
   if(args.lazyResult&&options.checkpoints){const sizes={};for(const id of A.refs(base.document)){const entry=base.assets[id],sha=new A.stream.TextSHA256();if(!entry)throw Error('Missing image entry.');await readParts(entry,text=>sha.update(text));if(sha.digest()!==id)throw Error('Image checksum failed.');await options.checkpoints.asset(args.expectedAccount||'',id,entry.parts,entry.length);sizes[id]=entry.length}snapshot=A.lazyDocument(base.document,sizes,()=>{throw Error('Verified image checkpoint is unavailable.')})}

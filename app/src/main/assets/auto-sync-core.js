@@ -88,12 +88,27 @@ function resolve(meta,id,index,keepAll=false){
  record.versions=[{clock,board:copy(chosen.board),...(chosen.previous?{previous:chosen.previous}:{})}];next.published='';return next;
 }
 function recoverReference(meta,id){const next=copy(meta),r=next.records.find(r=>r.id===id),board=r?.versions.find(v=>v.board)?.board||r?.versions.find(v=>v.previous)?.previous;if(!board)throw Error('Restore this missing BOARD from Local recovery or a manual cloud copy, then retry.');r.versions=[{clock:tick(clockJoin(...r.versions.map(v=>v.clock)),next.device),board:copy(board)}];next.published='';return next}
+// Set iteration also visits newly discovered IDs. Each Board is expanded once,
+// including links in older versions needed for recovery and conflict resolution.
+function linkedBoardIds(records,changedIds){
+ const ids=new Set(changedIds),byId=new Map(records.map(record=>[record.id,record]));
+ for(const id of ids){
+  for(const version of byId.get(id)?.versions||[]){
+   for(const board of [version.board,version.previous]){
+    if(!board)continue;
+    for(const list of [board.cards,board.unsorted||[]])for(const card of list){
+     if(card.mirror?.projectId)ids.add(card.mirror.projectId);
+     if(card.kind==='nested')ids.add(card.boardId);
+    }
+   }
+  }
+ }
+ return ids;
+}
 async function envelope(meta,w,changedIds,onProgress=()=>{}){
  let records=meta.records,source=w;
  if(changedIds){
-  const ids=new Set(changedIds),byId=new Map(records.map(r=>[r.id,r]));let expanded=true;
-  // Include every linked Board needed to validate retained/conflicting versions.
-  while(expanded){expanded=false;for(const id of [...ids])for(const v of byId.get(id)?.versions||[])for(const board of [v.board,v.previous].filter(Boolean))for(const c of [...board.cards,...(board.unsorted||[])]){if(c.mirror?.projectId&&!ids.has(c.mirror.projectId)){ids.add(c.mirror.projectId);expanded=true}if(c.kind==='nested'&&!ids.has(c.boardId)){ids.add(c.boardId);expanded=true}}}
+  const ids=linkedBoardIds(records,changedIds);
   records=records.filter(r=>ids.has(r.id));source={...w,boards:w.boards.filter(b=>ids.has(b.id))};
  }
  onProgress({phase:'snapshotValidate'});const auto={dataset:meta.dataset,device:meta.device,records,...(!changedIds?{coveredFiles:(meta.files||[]).slice(-10000)}:{})},workspace=core.workspace(source);return {format:FORMAT,createdAt:new Date().toISOString(),workspace,auto,revision:await core.revision({workspace,auto},onProgress)};
@@ -110,5 +125,5 @@ async function verify(snapshot,dataset){
  if(await core.revision({workspace:snapshot.workspace,auto:snapshot.auto})!==snapshot.revision)throw Error('Automatic snapshot checksum mismatch. Local data was not replaced.');
  return merge(snapshot.auto.records,[]);
 }
-const api={FORMAT,semantic,same,clockJoin,dominates,normalize,materialize,merge,empty,capture,projection,observed,join,resolve,recoverReference,envelope,verify};if(typeof module!=='undefined')module.exports=api;else root.SilverlightAuto=api;
+const api={FORMAT,semantic,same,clockJoin,dominates,normalize,materialize,merge,empty,capture,projection,observed,join,resolve,recoverReference,linkedBoardIds,envelope,verify};if(typeof module!=='undefined')module.exports=api;else root.SilverlightAuto=api;
 })(globalThis);

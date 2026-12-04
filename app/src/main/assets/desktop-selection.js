@@ -1,7 +1,24 @@
 window.installDesktopSelection=function(app){
  'use strict';let selectionFrame=0,pendingSelection=null;let selected=new Set(),active=null,drag=null,lastBlank=0,localCopy=null,desktopUsed=false,suppressClick=false,pendingCut=null,clipboardBusy=false;
  const canvas=()=>document.querySelector('#canvas:not([hidden])'),editing=e=>!!document.querySelector('#modalRoot').firstChild||e.target.closest?.('input,textarea,select,.codexReadingBox,.codexNotes')||e.target.closest?.('[contenteditable]')===document.activeElement||e.button!==1&&e.target.closest?.('.canvasSheet:has(input)');
- function sync(){if(active!==app.board()?.id){active=app.board()?.id;selected.clear()}selected=new Set([...selected].filter(id=>app.card?app.card(id):app.board()?.cards.some(c=>c.id===id)));for(const el of document.querySelectorAll('[data-card]')){el.classList.toggle('cutPending',pendingCut?.boardId===app.board()?.id&&pendingCut.ids.includes(el.dataset.card));el.classList.toggle('multiSelected',selected.has(el.dataset.card));if(desktopUsed)el.classList.toggle('selected',selected.has(el.dataset.card));if(el.getAttribute('aria-selected')!==String(selected.has(el.dataset.card)))el.setAttribute('aria-selected',String(selected.has(el.dataset.card)))}const hint=document.querySelector('#canvas .hint');if(hint&&(desktopUsed||matchMedia('(pointer:fine)').matches)){const text='Middle-drag: pan · Left-drag: select · Scroll: pan · Shift-scroll: horizontal · Ctrl-scroll: zoom';if(hint.firstChild.textContent!==text)hint.firstChild.textContent=text}}
+ function sync(){
+  const board=app.board();
+  if(active!==board?.id){active=board?.id;selected.clear()}
+  selected=new Set([...selected].filter(id=>app.card?app.card(id):board?.cards.some(c=>c.id===id)));
+  const cutIds=pendingCut&&pendingCut.boardId===active?new Set(pendingCut.ids):null;
+  for(const el of document.querySelectorAll('[data-card]')){
+   const id=el.dataset.card,isSelected=selected.has(id);
+   el.classList.toggle('cutPending',cutIds?.has(id)===true);
+   el.classList.toggle('multiSelected',isSelected);
+   if(desktopUsed)el.classList.toggle('selected',isSelected);
+   if(el.getAttribute('aria-selected')!==String(isSelected))el.setAttribute('aria-selected',String(isSelected));
+  }
+  const hint=document.querySelector('#canvas .hint');
+  if(hint&&(desktopUsed||matchMedia('(pointer:fine)').matches)){
+   const text='Middle-drag: pan · Left-drag: select · Scroll: pan · Shift-scroll: horizontal · Ctrl-scroll: zoom';
+   if(hint.firstChild.textContent!==text)hint.firstChild.textContent=text;
+  }
+ }
  function stop(e){e.preventDefault();e.stopImmediatePropagation()}
  function point(e){const r=canvas().getBoundingClientRect(),v=app.view();return {x:(e.clientX-r.left-v.x)/v.scale,y:(e.clientY-r.top-v.y)/v.scale}}
  document.addEventListener('pointerdown',e=>{

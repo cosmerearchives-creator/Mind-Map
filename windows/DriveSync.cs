@@ -152,7 +152,8 @@ internal sealed class DriveSync : IDisposable
     {
             string snapshot = request.GetProperty("snapshot").GetString() ?? "";
             if (Encoding.UTF8.GetByteCount(snapshot) > Limit) throw new InvalidOperationException("A single transfer request exceeds 256 MB. Update both devices to use multipart transfers.");
-            using var document = JsonDocument.Parse(snapshot);
+            var bytes = Encoding.UTF8.GetBytes(snapshot);
+            using var document = JsonDocument.Parse(bytes);
             var root = document.RootElement;
             if (root.GetProperty("format").GetString() is not ("silverlight-snapshot-v1" or "silverlight-auto-v1" or "silverlight-transfer-v2" or "silverlight-transfer-v3" or "silverlight-part-v2")) throw new InvalidOperationException("Invalid snapshot format.");
             bool part = root.GetProperty("format").GetString() == "silverlight-part-v2";
@@ -164,9 +165,10 @@ internal sealed class DriveSync : IDisposable
             };
             using var body = new MultipartContent("related", "silverlight_" + Guid.NewGuid().ToString("N"));
             body.Add(new StringContent(JsonSerializer.Serialize(metadata), Encoding.UTF8, "application/json"));
-            body.Add(new StringContent(snapshot, Encoding.UTF8, "application/json"));
+            var content = new ByteArrayContent(bytes);
+            content.Headers.ContentType = new("application/json") { CharSet = "utf-8" };
+            body.Add(content);
             var uploaded = JsonNode.Parse(await SendAsync(HttpMethod.Post, "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,md5Checksum,size", body))!;
-            var bytes = Encoding.UTF8.GetBytes(snapshot);
             string expected = Convert.ToHexString(MD5.HashData(bytes)).ToLowerInvariant();
             if (uploaded["md5Checksum"]?.ToString() != expected || !long.TryParse(uploaded["size"]?.ToString(), out long storedSize) || storedSize != bytes.LongLength) {
                 string? failed = uploaded["id"]?.ToString();
@@ -194,7 +196,7 @@ internal sealed class DriveSync : IDisposable
             if (output.Length + count > Limit) throw new InvalidOperationException("Cloud snapshot exceeds the transfer limit.");
             await output.WriteAsync(buffer.AsMemory(0, count), deadline.Token);
         }
-        return Encoding.UTF8.GetString(output.ToArray());
+        return Encoding.UTF8.GetString(output.GetBuffer(), 0, checked((int)output.Length));
     }
 
     private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
