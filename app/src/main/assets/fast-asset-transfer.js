@@ -31,6 +31,8 @@ window.installFastAssetTransfer=function(legacy,raw,list,options){'use strict';o
   notify({phase:'transferCatalog'});let catalog=catalogs.get(key);if(!catalog){const saved=await get(args,'assets:'+args.dataset);catalog=saved?.assets&&!Array.isArray(saved.assets)&&A.logicalSize(saved.assets)<=4*1024*1024&&await hash(saved.assets)===saved.checksum?saved.assets:{};catalogs.set(key,catalog)}
   const validAssets={};for(const [id,entry]of Object.entries({...catalog,...(base?.assets||{})}))if(/^[a-f0-9]{64}$/.test(id)&&entry?.name===id&&Array.isArray(entry.parts)&&entry.parts.every(p=>partFiles.get(p.id)===p.revision&&/^[a-f0-9]{64}$/.test(p.revision)&&Number.isSafeInteger(p.length)&&p.length>=0&&p.length<=1048576)&&entry.length===entry.parts.reduce((n,p)=>n+p.length,0))validAssets[id]=entry;
   notify({phase:'transferPack'});const packed=await pack(original,validAssets);if(shouldContinue&&!shouldContinue())checkpoint();
+  // Old copies can be cleaned up after 30 days. Never build a delta on a base this device has held for over 7 days.
+  if(base&&!(Date.now()-(base.at||0)<7*86400000))base=null;
   notify({phase:'transferDiff'});const patch=base&&!args.checkpoint?(D.diff(base.document,packed.document)||{object:{},remove:[]}):null;
   const delta=base&&!args.checkpoint&&A.logicalSize(patch)<A.logicalSize(packed.document)*.7;
   let payload=delta?patch:packed.document,parts=0,reused=0;const assets={...packed.assets};

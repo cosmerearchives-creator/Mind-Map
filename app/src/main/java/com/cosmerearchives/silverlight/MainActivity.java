@@ -103,7 +103,8 @@ public class MainActivity extends Activity {
                             });
                             if (Build.VERSION.SDK_INT >= 33
                                 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
-                                && !getPreferences(MODE_PRIVATE).getBoolean("syncNotificationAsked", false)) {
+                                && !getPreferences(MODE_PRIVATE).getBoolean("syncNotificationAsked", false)
+                                && !request.optBoolean("quiet")) {
                                 startAfterNotificationPermission = begin;
                                 getPreferences(MODE_PRIVATE).edit().putBoolean("syncNotificationAsked", true).apply();
                                 requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, SYNC_NOTIFICATIONS);
