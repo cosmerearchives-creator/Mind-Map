@@ -19,7 +19,7 @@ function backgroundMessage(op,args={}){
 }
 function endBackground(){
  if(!backgroundSync)return;
- try{backgroundMessage('finish')}catch{}finally{backgroundSync=null;drawBackgroundControls()}
+ try{backgroundMessage('finish')}catch{}finally{backgroundSync=null;drawBackgroundControls();arm()}
 }
 function drawBackgroundControls(){
  const start=document.querySelector('#autoNow'),cancel=document.querySelector('#autoCancelBackground');
@@ -43,6 +43,9 @@ function requestSync(quiet=false){
 }
 if(backgroundBridge)backgroundBridge.onmessage=({data})=>{
  let reply;try{reply=JSON.parse(data)}catch{return}
+ if(!backgroundSync&&armId&&reply.id===armId){armed=false;armId='';if(reply.status==='started'){
+  // Android started background sync as the app left the foreground because unsent work was armed.
+  backgroundSync={id:reply.id,active:true,quiet:true};drawBackgroundControls();if(!running)recordDigest=null;wake()}return}
  if(!backgroundSync||reply.id!==backgroundSync.id)return;
  if(reply.status==='started'){
   backgroundSync.active=true;
@@ -107,9 +110,12 @@ function status(value,details=''){label=value;message=details;const el=document.
 // A hidden app normally stops polling. Unsent edits and a first sync may still finish briefly.
 let flushHiddenUntil=0;
 const canRunHidden=()=>(backgroundSync?.active&&!backgroundSync.stop)||Date.now()<flushHiddenUntil;
+let armId='',armed=false;
+// Tell Android whether leaving the app now should start background sync. Native code starts it in onPause, while still allowed to.
+function arm(){if(!backgroundBridge)return;if(!armId)armId=crypto.randomUUID();const want=!backgroundSync&&hasUnsent();if(want===armed)return;armed=want;try{backgroundBridge.postMessage(JSON.stringify({id:armId,op:'arm',pending:want}))}catch{armed=false}}
 const hasUnsent=()=>!!meta?.enabled&&(generation!==cleanGeneration||!!meta.bootstrap||!recordDigest||meta.published!==recordDigest);
 function schedule(delay=EDIT_DELAY){if(meta?.enabled&&(document.visibilityState!=='hidden'||canRunHidden()))scheduler.request(Math.max(delay,retryUntil-Date.now()))}
-function changed(ids){generation++;lastEditAt=Date.now();if(Array.isArray(ids)){for(const id of ids)dirtyBoards.set(id,generation)}else fullCapture=true;if(meta?.enabled){status('Pending','Live sync · waiting to send saved changes');schedule()}}
+function changed(ids){generation++;lastEditAt=Date.now();arm();if(Array.isArray(ids)){for(const id of ids)dirtyBoards.set(id,generation)}else fullCapture=true;if(meta?.enabled){status('Pending','Live sync · waiting to send saved changes');schedule()}}
 function settled(){if(meta.missing?.length||meta.conflicts?.length)status('Needs attention','Conflicting BOARD versions are preserved; open the cloud menu');else if(skipped.size)status('Needs attention',skipped.size+' cloud '+(skipped.size===1?'copy':'copies')+' from another device could not be read. Update this app on every device; other changes keep syncing.');else status('Synced','Live · '+new Date(lastChecked||meta.lastSynced||Date.now()).toLocaleTimeString())}
 function wake(){retryUntil=0;lastRepair=0;schedule(0)}
 function markPoll(files,repair){lastChecked=Date.now();if(repair)lastRepair=Date.now();for(const file of files){const created=Date.parse(file.createdTime);if(Number.isFinite(created))newest=Math.max(newest,created)}}
@@ -236,6 +242,7 @@ async function cycle(){
   const pending=stillPending||generation!==cleanGeneration;
   if(backgroundSync?.active&&!pending)endBackground();
   if(!pending)flushHiddenUntil=0;
+  arm();
   schedule(pending?EDIT_DELAY:LIVE_POLL);
  }catch(error){
   sessionCache=null;capturedGeneration=-1;fullCapture=true;
@@ -308,7 +315,7 @@ function decorate(){const dialog=document.querySelector('#modalRoot .modal');if(
  }
  panel.append(saveStatus,actions);dialog.querySelector('.actions').before(panel);drawBackgroundControls();diagnosticFeedback(diagnosticSaveStatus,diagnosticSaving);status(label,message);
 }
-async function start(){if(started)return;started=true;try{meta=await app.readSync();if(meta?.version!==1)meta=null;if(meta?.enabled){const stamp=generation;let resumed=null;try{resumed=await app.resumeSync?.(meta)}catch{}if(resumed&&generation===stamp){if(!meta.publishedRecords)meta.publishedRecords=recordClocks(meta.records);recordDigest=resumed;capturedGeneration=generation;cleanGeneration=generation;fullCapture=false}status('Pending',resumed?'Checking for cloud changes':'Starting live sync');schedule(0)}}catch(e){status('Needs attention',e.message)}}
-window.addEventListener('online',wake);window.addEventListener('offline',()=>{if(meta?.enabled)status('Offline','Changes stay saved on this device')});window.addEventListener('focus',wake);window.addEventListener('silverlight-resume',wake);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){flushHiddenUntil=0;wake();return}if(canRunHidden())return;if(hasUnsent()){flushHiddenUntil=Date.now()+120000;if(backgroundBridge)requestSync(true);schedule(0)}else scheduler.cancel()});
+async function start(){if(started)return;started=true;try{meta=await app.readSync();if(meta?.version!==1)meta=null;if(meta?.enabled){const stamp=generation;let resumed=null;try{resumed=await app.resumeSync?.(meta)}catch{}if(resumed&&generation===stamp){if(!meta.publishedRecords)meta.publishedRecords=recordClocks(meta.records);recordDigest=resumed;capturedGeneration=generation;cleanGeneration=generation;fullCapture=false}status('Pending',resumed?'Checking for cloud changes':'Starting live sync');schedule(0);arm()}}catch(e){status('Needs attention',e.message)}}
+window.addEventListener('online',wake);window.addEventListener('offline',()=>{if(meta?.enabled)status('Offline','Changes stay saved on this device')});window.addEventListener('focus',wake);window.addEventListener('silverlight-resume',wake);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){flushHiddenUntil=0;wake();return}if(canRunHidden())return;if(hasUnsent()){flushHiddenUntil=Date.now()+120000;schedule(0)}else scheduler.cancel()});
 return {start,changed,pause,decorate,wake:()=>{retryUntil=0;schedule(0)},isRunning:()=>running};
 };

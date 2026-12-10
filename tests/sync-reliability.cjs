@@ -1,10 +1,11 @@
 // Live sync reliability: edit deferrals keep a short retry, unreadable cloud copies are quarantined,
 // hidden apps still send unsent edits, and cleanup waits for a complete checkpoint.
+let uuid = 0;
 const assert = require('node:assert/strict'), vm = require('node:vm'), fs = require('node:fs');
 const source = fs.readFileSync(require.resolve('../app/src/main/assets/auto-sync.js'), 'utf8');
 const retention = require('../app/src/main/assets/snapshot-retention.js');
 
-function harness({ files = [], download, writeSync, meta: extra = {} } = {}) {
+function harness({ files = [], download, writeSync, meta: extra = {}, bridge } = {}) {
   let cycle, durable;
   const requests = [], listeners = {}, statuses = [], pruned = [];
   const state = { boards: [] };
@@ -13,7 +14,7 @@ function harness({ files = [], download, writeSync, meta: extra = {} } = {}) {
     verify: async s => { if (s.bad) throw Error('Unsupported automatic sync snapshot.'); return []; } };
   const document = { visibilityState: 'visible', addEventListener(type, fn) { listeners[type] = fn; },
     querySelector(selector) { return selector === '#driveSync' ? { dataset: {}, setAttribute() {} } : selector === '#autoStatus' ? { set textContent(v) { statuses.push(v); } } : null; } };
-  const sandbox = { window: { addEventListener() {} }, document, navigator: { onLine: true }, setInterval() { return 1; }, clearInterval() {}, Date, Math, console, SyntaxError,
+  const sandbox = { crypto: { randomUUID: () => '00000000-0000-4000-8000-' + String(++uuid).padStart(12, '0') }, window: { addEventListener() {}, ...(bridge ? { ArcanumBackgroundSync: bridge } : {}) }, document, navigator: { onLine: true }, setInterval() { return 1; }, clearInterval() {}, Date, Math, console, SyntaxError,
     SilverlightRetention: retention,
     SilverlightAssets: { clone: structuredClone, intern: x => x, resolveReferences: x => x, fingerprint: JSON.stringify, syncFingerprint: JSON.stringify },
     SilverlightSync: { revision: async () => 'records', workspace: w => w }, SilverlightAuto: auto,
@@ -89,5 +90,19 @@ function harness({ files = [], download, writeSync, meta: extra = {} } = {}) {
     await h.api.start(); h.api.changed(['b1']); await h.run();
     assert.equal(h.pruned.length, 0, 'an explicit opt-out is respected');
   }
-  console.log('PASS: edit deferrals retry promptly, failures back off with jitter, unreadable copies are quarantined, hidden apps flush unsent edits, cleanup waits for a complete checkpoint.');
+  // 6. Android: unsent work arms native background sync, which starts in onPause and is adopted by the page.
+  {
+    const sent = [], bridge = { postMessage: m => sent.push(JSON.parse(m)) };
+    const h = harness({ bridge });
+    await h.api.start(); await h.run();
+    assert.equal(sent.filter(m => m.op === 'arm').at(-1)?.pending, false, 'disarmed once clean');
+    h.api.changed(['b1']);
+    const armedMsg = sent.at(-1); assert.equal(armedMsg.op, 'arm'); assert.equal(armedMsg.pending, true);
+    h.document.visibilityState = 'hidden';
+    bridge.onmessage({ data: JSON.stringify({ id: armedMsg.id, status: 'started' }) });
+    h.requests.length = 0; await h.run();
+    assert.ok(h.durable()?.lastSynced, 'hidden sync ran under the native session');
+    assert.ok(sent.some(m => m.op === 'finish' && m.id === armedMsg.id), 'native session finished when nothing is pending');
+  }
+  console.log('PASS: edit deferrals retry promptly, failures back off with jitter, unreadable copies are quarantined, hidden apps flush unsent edits, Android arms background sync before leaving the foreground, cleanup waits for a complete checkpoint.');
 })().catch(e => { console.error(e); process.exit(1); });
