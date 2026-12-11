@@ -1,6 +1,6 @@
 /* Verified sparse transfers layered over the legacy backup/restore transport. */
 window.installFastAssetTransfer=function(legacy,raw,list,options){'use strict';options=options||{};
- const A=SilverlightAssets,D=SilverlightDelta,heads=new Map(),documents=new Map(),scopes=new Map(),catalogs=new Map(),verified=new WeakSet();
+ const A=SilverlightAssets,D=SilverlightDelta,heads=new Map(),documents=new Map(),scopes=new Map(),catalogs=new Map(),verified=new WeakSet(),checkpointedAssets=new Map();
  function remember(cache,key,entry,limit){
   cache.delete(key);
   cache.set(key,entry);
@@ -31,6 +31,8 @@ window.installFastAssetTransfer=function(legacy,raw,list,options){'use strict';o
   notify({phase:'transferCatalog'});let catalog=catalogs.get(key);if(!catalog){const saved=await get(args,'assets:'+args.dataset);catalog=saved?.assets&&!Array.isArray(saved.assets)&&A.logicalSize(saved.assets)<=4*1024*1024&&await hash(saved.assets)===saved.checksum?saved.assets:{};catalogs.set(key,catalog)}
   const validAssets={};for(const [id,entry]of Object.entries({...catalog,...(base?.assets||{})}))if(/^[a-f0-9]{64}$/.test(id)&&entry?.name===id&&Array.isArray(entry.parts)&&entry.parts.every(p=>partFiles.get(p.id)===p.revision&&/^[a-f0-9]{64}$/.test(p.revision)&&Number.isSafeInteger(p.length)&&p.length>=0&&p.length<=1048576)&&entry.length===entry.parts.reduce((n,p)=>n+p.length,0))validAssets[id]=entry;
   notify({phase:'transferPack'});const packed=await pack(original,validAssets);if(shouldContinue&&!shouldContinue())checkpoint();
+  // Old copies can be cleaned up after 30 days. Never build a delta on a base this device has held for over 7 days.
+  if(base&&!(Date.now()-(base.at||0)<7*86400000))base=null;
   notify({phase:'transferDiff'});const patch=base&&!args.checkpoint?(D.diff(base.document,packed.document)||{object:{},remove:[]}):null;
   const delta=base&&!args.checkpoint&&A.logicalSize(patch)<A.logicalSize(packed.document)*.7;
   let payload=delta?patch:packed.document,parts=0,reused=0;const assets={...packed.assets};
@@ -67,7 +69,12 @@ window.installFastAssetTransfer=function(legacy,raw,list,options){'use strict';o
    if(m.base&&(!base||base.documentHash!==m.base.hash))throw Error('Sync delta base checksum mismatch.');const document=m.base?D.apply(base.document,payload):payload;if(await hash(document)!==m.documentHash)throw Error('Reconstructed sync checksum failed.');const assets={...(m.base?base.assets:{}),...m.assets};if(m.assetIds.some(k=>!assets[k]||!/^[a-f0-9]{64}$/.test(k)))throw Error('A sync image entry is missing.');base={fileId:id,document,documentHash:m.documentHash,assets,depth:m.depth||0,at:Date.now()};verified.add(base);if(A.logicalSize(base.document)<=32*1024*1024)remember(documents,cacheKey(id),base,2);await put(args,'document:'+id,base);
   }
   let snapshot;
-  if(args.lazyResult&&options.checkpoints){const sizes={};for(const id of A.refs(base.document)){const entry=base.assets[id],sha=new A.stream.TextSHA256();if(!entry)throw Error('Missing image entry.');await readParts(entry,text=>sha.update(text));if(sha.digest()!==id)throw Error('Image checksum failed.');await options.checkpoints.asset(args.expectedAccount||'',id,entry.parts,entry.length);sizes[id]=entry.length}snapshot=A.lazyDocument(base.document,sizes,()=>{throw Error('Verified image checkpoint is unavailable.')})}
+  if(args.lazyResult&&options.checkpoints){const sizes={};let checked=0;const ids=[...A.refs(base.document)];for(const id of ids){const entry=base.assets[id];if(!entry)throw Error('Missing image entry.');
+   // Images are content-addressed: one verified this session need not be read and hashed again for every later snapshot.
+   const seenKey=(args.expectedAccount||'')+':'+id;if(checkpointedAssets.get(seenKey)===entry.length&&A.assetBytes?.('silverlight-asset:'+id)===entry.length){sizes[id]=entry.length;continue}
+   // A single-part image whose part revision is the image hash is fully verified by readParts.
+   if(entry.parts?.length===1&&entry.parts[0].revision===id)await readParts(entry,()=>{});else{const sha=new A.stream.TextSHA256();await readParts(entry,text=>sha.update(text));if(sha.digest()!==id)throw Error('Image checksum failed.')}
+   await options.checkpoints.asset(args.expectedAccount||'',id,entry.parts,entry.length);sizes[id]=entry.length;checkpointedAssets.set(seenKey,entry.length);notify({phase:'verify',completed:++checked,total:ids.length})}snapshot=A.lazyDocument(base.document,sizes,()=>{throw Error('Verified image checkpoint is unavailable.')})}
   else {const assets={};for(const asset of A.refs(base.document)){try{const local=await A.load('silverlight-asset:'+asset);if(await A.hash(local)===asset){assets[asset]=local;continue}}catch{}const chunks=await readParts(base.assets[asset]);assets[asset]=chunks.join('');if(await A.hash(assets[asset])!==asset)throw Error('Image checksum failed.')}snapshot=await A.unpack({format:A.FORMAT,document:base.document,assets})}
   const scope=await scopeKey(base.document);await saveEntry(args,base,scope);await saveCatalog(args,base.assets);notify({phase:'done'});return {snapshot:args.objectResult?snapshot:JSON.stringify(snapshot)};
  }

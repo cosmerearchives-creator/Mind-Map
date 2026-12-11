@@ -111,7 +111,7 @@ final class DriveSync {
                             query += " and createdTime >= '" + after + "'";
                         }
                     }
-                    result = new JSONObject(call("GET", API + "?spaces=appDataFolder&pageSize=100&fields=" + enc("files(id,name,createdTime,appProperties),nextPageToken") + "&q=" + enc(query) + (page.isEmpty()?"":"&pageToken="+enc(page)), null, null));
+                    result = new JSONObject(call("GET", API + "?spaces=appDataFolder&pageSize=1000&fields=" + enc("files(id,name,createdTime,appProperties),nextPageToken") + "&q=" + enc(query) + (page.isEmpty()?"":"&pageToken="+enc(page)), null, null));
                     JSONArray files = result.optJSONArray("files");
                     if (files == null) { files = new JSONArray(); result.put("files",files); }
                     for (int i=0;i<files.length();i++) listed.add(files.getJSONObject(i).getString("id"));
@@ -219,10 +219,24 @@ final class DriveSync {
             }
             int code=connection.getResponseCode();
             if(code==401){String expired=token;token=null;Identity.getAuthorizationClient(activity).clearToken(ClearTokenRequest.builder().setToken(expired).build());throw new Exception("Google session expired. Connect Google and retry.");}
-            if(code==403)throw new Exception("Google Drive access was refused. Check Drive API, consent test users, scope and available storage.");
-            if(code<200||code>=300)throw new Exception("Google Drive returned HTTP "+code+". Local BOARDS are unchanged. Check cloud copies before retrying an upload.");
+            if(code<200||code>=300){
+                String reason=errorReason(connection);
+                if("storageQuotaExceeded".equals(reason)||"quotaExceeded".equals(reason))throw new Exception("Google Drive storage is full. Free up space in Google Drive, then sync again. Local BOARDS are unchanged.");
+                if(code==429||"rateLimitExceeded".equals(reason)||"userRateLimitExceeded".equals(reason))throw new Exception("Google Drive asked the app to slow down (HTTP "+code+"). Sync will retry automatically.");
+                if(code==403)throw new Exception("Google Drive access was refused. Check Drive API, consent test users, scope and available storage.");
+                throw new Exception("Google Drive returned HTTP "+code+". Local BOARDS are unchanged. Check cloud copies before retrying an upload.");
+            }
             try(InputStream input=connection.getInputStream();ByteArrayOutputStream output=new ByteArrayOutputStream()){byte[] buffer=new byte[16384];int count;while((count=input.read(buffer))!=-1){if(output.size()+count>LIMIT)throw new Exception("Cloud snapshot exceeds the transfer limit.");output.write(buffer,0,count);if(progress!=null)progress.received(count);}return output.toString("UTF-8");}
         } finally {connection.disconnect();}
+    }
+    private static String errorReason(HttpURLConnection connection){
+        try(InputStream input=connection.getErrorStream()){
+            if(input==null)return "";
+            ByteArrayOutputStream output=new ByteArrayOutputStream();byte[] buffer=new byte[4096];int count;
+            while((count=input.read(buffer))!=-1&&output.size()<65536)output.write(buffer,0,count);
+            JSONArray errors=new JSONObject(output.toString("UTF-8")).getJSONObject("error").optJSONArray("errors");
+            return errors==null||errors.length()==0?"":errors.getJSONObject(0).optString("reason");
+        }catch(Exception ignored){return "";}
     }
     private static String enc(String s)throws Exception{return URLEncoder.encode(s,"UTF-8");}
     private void finish(JSONObject result,String error){if(current==null)return;respond(reply,current.optString("id"),result,error);current=null;reply=null;}

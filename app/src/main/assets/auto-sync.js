@@ -1,7 +1,10 @@
 window.installAutoSync=function(app,transport){
 'use strict';
 const core=SilverlightSync,crdt=new Proxy(SilverlightAuto,{get(target,key){return ['join','capture','verify','observed','envelope','merge','projection','resolve','recoverReference'].includes(key)?(...values)=>SilverlightTasks.run('auto',{method:key,values},e=>diagnostic.stage(Object.hasOwn(SilverlightSyncDiagnostics.STAGES,e.phase)?e.phase:e.phase==='images'?'images':(Object.hasOwn(SilverlightSyncDiagnostics.STAGES,key)?key:'worker'),e)):target[key]}});
-let meta=null,running=false,retry=3000,label='Live sync is off',message='',started=false,generation=1,cleanGeneration=0,recordDigest=null,retryUntil=0,lastRepair=0,newest=0,lastChecked=0,changeCursor='',cursorDataset='',capturedGeneration=-1,sessionCache=null,sessionAt=0;const dirtyBoards=new Map();let fullCapture=true,lastEditAt=Date.now();
+let meta=null,running=false,retry=3000,label='Live sync is off',message='',started=false,generation=1,cleanGeneration=0,recordDigest=null,retryUntil=0,lastRepair=0,newest=0,lastChecked=0,changeCursor='',cursorDataset='',capturedGeneration=-1,sessionCache=null,sessionAt=0;const dirtyBoards=new Map();
+// Unreadable cloud copies, kept in memory so an updated app reads them again after restart.
+const skipped=new Map(),failures=new Map();
+const unreadable=e=>!backgroundSync?.stop&&(e instanceof SyntaxError||/Unsupported automatic sync|Damaged|Invalid|checksum|mismatch|is not a verified|Unsupported|Reconstructed|missing\.|corrupt/i.test(e?.message||''))&&!/HTTP|timed out|session|sign-in|account|still running|network|offline/i.test(e?.message||'');let fullCapture=true,lastEditAt=Date.now();
 const backgroundBridge=window.ArcanumBackgroundSync;
 let backgroundSync=null;
 const diagnostic=SilverlightSyncDiagnostics.create({render:progress=>{
@@ -16,7 +19,7 @@ function backgroundMessage(op,args={}){
 }
 function endBackground(){
  if(!backgroundSync)return;
- try{backgroundMessage('finish')}catch{}finally{backgroundSync=null;drawBackgroundControls()}
+ try{backgroundMessage('finish')}catch{}finally{backgroundSync=null;drawBackgroundControls();arm()}
 }
 function drawBackgroundControls(){
  const start=document.querySelector('#autoNow'),cancel=document.querySelector('#autoCancelBackground');
@@ -31,15 +34,18 @@ function stopBackground(reason){
 function checkBackground(){
  if(backgroundSync?.stop)throw Error(backgroundSync.stop);
 }
-function requestSync(){
+function requestSync(quiet=false){
  if(!backgroundBridge){recordDigest=null;wake();return}
  if(backgroundSync)return;
- backgroundSync={id:crypto.randomUUID(),active:false};
+ backgroundSync={id:crypto.randomUUID(),active:false,quiet};
  drawBackgroundControls();
- try{backgroundMessage('begin')}catch{backgroundSync=null;drawBackgroundControls();status('Pending','Background sync could not start. Keep this app open to sync.');wake()}
+ try{backgroundMessage('begin',quiet?{quiet:true}:{})}catch{backgroundSync=null;drawBackgroundControls();status('Pending','Background sync could not start. Keep this app open to sync.');wake()}
 }
 if(backgroundBridge)backgroundBridge.onmessage=({data})=>{
  let reply;try{reply=JSON.parse(data)}catch{return}
+ if(!backgroundSync&&armId&&reply.id===armId){armed=false;armId='';if(reply.status==='started'){
+  // Android started background sync as the app left the foreground because unsent work was armed.
+  backgroundSync={id:reply.id,active:true,quiet:true};drawBackgroundControls();if(!running)recordDigest=null;wake()}return}
  if(!backgroundSync||reply.id!==backgroundSync.id)return;
  if(reply.status==='started'){
   backgroundSync.active=true;
@@ -49,8 +55,9 @@ if(backgroundBridge)backgroundBridge.onmessage=({data})=>{
  }else if(reply.status==='cancelled'||reply.status==='interrupted'){
   stopBackground(reply.status==='cancelled'?'Sync cancelled.':'Background sync was interrupted. Verified parts can be reused.');
  }else if(reply.status==='unavailable'){
+  const quiet=backgroundSync.quiet;
   endBackground();
-  status('Pending','Background sync could not start. Keep this app open to sync.');
+  status('Pending',quiet?'Changes will send when this app is open again.':'Background sync could not start. Keep this app open to sync.');
   wake();
  }
 };
@@ -95,13 +102,21 @@ async function downloadDiagnostics(){
 function drawProgress(p){const box=document.querySelector('#autoProgress');if(!box)return;box.hidden=!p;if(!p)return;if(p.active){const status=document.querySelector('#autoStatus');if(status)status.textContent='Syncing · '+p.title}const bar=box.querySelector('progress'),caption=box.querySelector('[data-caption]'),timing=box.querySelector('[data-timing]');const measurable=p.total>0&&Number.isFinite(p.completed);if(measurable){bar.max=p.total;bar.value=Math.min(p.completed,p.total)}else if(!p.active){bar.max=1;bar.value=p.stage==='complete'?1:0}else bar.removeAttribute('value');caption.textContent=p.title+(measurable?' · '+p.completed+' of '+p.total+' steps'+(p.reused?' · '+p.reused+' reused':''):'')+(!measurable&&p.stage==='images'&&p.completed?' · '+p.completed+' unique images prepared':'')+(p.bytes?' · '+(p.bytes/1048576).toFixed(1)+(p.stage==='downloading'?' MiB verified':' MiB received'):'');timing.textContent='Elapsed '+Math.floor(p.elapsedMs/1000)+'s · Stage '+Math.floor(p.stageMs/1000)+'s · Last progress '+Math.floor(p.quietMs/1000)+'s ago'+(p.stalled?' · No reported progress for over a minute; this step may still be working. Download diagnostics.':'')+(p.retryMs?' · Retry in '+Math.ceil(p.retryMs/1000)+'s':'');box.dataset.stalled=String(p.stalled);bar.setAttribute('aria-label',p.title);}
 const diagnosticTimer=setInterval(()=>diagnostic.tick(),1000);window.addEventListener('pagehide',()=>clearInterval(diagnosticTimer),{once:true});
 function transferProgress(e){const stages={preparing:'preparing',images:'images',processing:'worker',checking:'checking',partHash:'partHash',uploading:'uploading',downloading:'downloading',finishing:'finishing',done:'done'};if(stages[e.phase]||Object.hasOwn(SilverlightSyncDiagnostics.STAGES,e.phase))diagnostic.stage(stages[e.phase]||e.phase,e)}
-const LIVE_POLL=1500,EDIT_DELAY=300,REPAIR_INTERVAL=60000,OVERLAP=120000;const scheduler=SilverlightLiveScheduler.create(cycle);
+const LIVE_POLL=1500,EDIT_DELAY=300,REPAIR_INTERVAL=60000,OVERLAP=120000;
+const DEFERRED=/^(Workspace changed; retrying sync|Incoming sync is waiting|Sync is waiting for the backup)/,OFFLINE=/Unable to resolve host|UnknownHost|No such host|Failed to connect|network is unreachable|NameResolution/i;
+let authRetryAt=0;const scheduler=SilverlightLiveScheduler.create(cycle);
 const clone=x=>SilverlightAssets.clone(x),state=()=>SilverlightAssets.syncFingerprint(app.getState());
 function status(value,details=''){label=value;message=details;const el=document.querySelector('#autoStatus');if(el)el.textContent=value+(details?' · '+details:'');const last=document.querySelector('#autoLastSynced');if(last)last.textContent=meta?.lastSynced?'Last synced: '+new Date(meta.lastSynced).toLocaleString():'Not synced yet';const button=document.querySelector('#driveSync');button.title=value+(details?' · '+details:'');button.setAttribute('aria-label',button.title);button.dataset.state=value;const kind=/Needs|Retry|failed|error/i.test(value)?'error':/^Synced/.test(value)?'synced':/Offline/.test(value)?'offline':value==='Syncing'?'syncing':/Pending/.test(value)?'pending':'off';button.dataset.syncKind=kind;button.textContent=({error:'⚠',synced:'✓',offline:'☁×',syncing:'↻',pending:'◷',off:'☁'})[kind]}
-const canRunHidden=()=>backgroundSync?.active&&!backgroundSync.stop;
+// A hidden app normally stops polling. Unsent edits and a first sync may still finish briefly.
+let flushHiddenUntil=0;
+const canRunHidden=()=>(backgroundSync?.active&&!backgroundSync.stop)||Date.now()<flushHiddenUntil;
+let armId='',armed=false;
+// Tell Android whether leaving the app now should start background sync. Native code starts it in onPause, while still allowed to.
+function arm(){if(!backgroundBridge)return;if(!armId)armId=crypto.randomUUID();const want=!backgroundSync&&hasUnsent();if(want===armed)return;armed=want;try{backgroundBridge.postMessage(JSON.stringify({id:armId,op:'arm',pending:want}))}catch{armed=false}}
+const hasUnsent=()=>!!meta?.enabled&&(generation!==cleanGeneration||!!meta.bootstrap||!recordDigest||meta.published!==recordDigest);
 function schedule(delay=EDIT_DELAY){if(meta?.enabled&&(document.visibilityState!=='hidden'||canRunHidden()))scheduler.request(Math.max(delay,retryUntil-Date.now()))}
-function changed(ids){generation++;lastEditAt=Date.now();if(Array.isArray(ids)){for(const id of ids)dirtyBoards.set(id,generation)}else fullCapture=true;if(meta?.enabled){status('Pending','Live sync · waiting to send saved changes');schedule()}}
-function settled(){if(meta.missing?.length||meta.conflicts?.length)status('Needs attention','Conflicting BOARD versions are preserved; open the cloud menu');else status('Synced','Live · '+new Date(lastChecked||meta.lastSynced||Date.now()).toLocaleTimeString())}
+function changed(ids){generation++;lastEditAt=Date.now();arm();if(Array.isArray(ids)){for(const id of ids)dirtyBoards.set(id,generation)}else fullCapture=true;if(meta?.enabled){status('Pending','Live sync · waiting to send saved changes');schedule()}}
+function settled(){if(meta.missing?.length||meta.conflicts?.length)status('Needs attention','Conflicting BOARD versions are preserved; open the cloud menu');else if(skipped.size)status('Needs attention',skipped.size+' cloud '+(skipped.size===1?'copy':'copies')+' from another device could not be read. Update this app on every device; other changes keep syncing.');else status('Synced','Live · '+new Date(lastChecked||meta.lastSynced||Date.now()).toLocaleTimeString())}
 function wake(){retryUntil=0;lastRepair=0;schedule(0)}
 function markPoll(files,repair){lastChecked=Date.now();if(repair)lastRepair=Date.now();for(const file of files){const created=Date.parse(file.createdTime);if(Number.isFinite(created))newest=Math.max(newest,created)}}
 
@@ -119,13 +134,22 @@ function waitForWorkspace(){
  }
  schedule(1000);
 }
+const cleanupOn=()=>meta?.cleanupEnabled!==false;
+let lastCleanupFile='',lastCleanupAt=0;
+// Old copies are removed only after this device publishes a complete, non-delta checkpoint that covers them.
+async function cleanupOld(){
+ if(!cleanupOn()||!(meta.publishedCheckpoint||!meta.incrementalHistory)||!meta.publishedFile||meta.publishedFile===lastCleanupFile&&Date.now()-lastCleanupAt<21600000)return;
+ lastCleanupFile=meta.publishedFile;lastCleanupAt=Date.now();
+ try{const retentionFiles=await transport.list({silent:true,expectedAccount:meta.account,dataset:meta.dataset});for(const file of SilverlightRetention.candidates(retentionFiles,{...meta,cleanupEnabled:true})){checkBackground();await transport.request('prune',{silent:true,expectedAccount:meta.account,fileId:file.id,replacementId:meta.publishedFile,dataset:meta.dataset,device:meta.device,revision:meta.publishedRevision})}}catch{message='Sync completed; old-copy cleanup will retry after the next checkpoint.'}
+}
 async function compactIfQuiet(){
  if(!transport.optimized?.()||(meta.incrementalUploads||0)<49||Date.now()-lastEditAt<15000)return;
  const stamp=generation,expected=state(),snapshot=await crdt.envelope(meta,app.getState());
  if(stamp!==generation)return;
  try{const result=await call('upload',{snapshot,optimized:true,dataset:meta.dataset,checkpoint:true,shouldContinue:()=>generation===stamp});
-  const next=clone(meta);next.incrementalUploads=0;next.publishedFile=result.id;next.publishedRevision=snapshot.revision;if(!next.files.includes(result.id))next.files.push(result.id);await persist(next,null,expected);
- }catch(e){if(!e.deferred)throw e}
+  const next=clone(meta);next.incrementalUploads=0;next.publishedFile=result.id;next.publishedRevision=snapshot.revision;next.publishedCheckpoint=result.checkpoint!==false;if(!next.files.includes(result.id))next.files.push(result.id);await persist(next,null,expected);
+ }catch(e){if(!e.deferred)throw e;return}
+ await cleanupOld();
 }
 async function captureSaved(base,current){
  if(base.bootstrap||capturedGeneration===generation)return clone(base);
@@ -168,7 +192,7 @@ async function cycle(){
   const files=(repair||!delta?await transport.list({...args,...(!repair&&newest?{after:new Date(Math.max(0,newest-OVERLAP)).toISOString()}:{})}):delta.files).filter(f=>f.appProperties?.protocol==='auto-v1'&&f.appProperties?.dataset===meta.dataset);
   const acceptCursor=()=>{if(delta?.cursor)changeCursor=delta.cursor};
   checkBackground();
-  const unseen=files.filter(f=>!meta.files.includes(f.id));if(!unseen.length&&generation===cleanGeneration&&recordDigest&&meta.published===recordDigest&&!meta.deferred){await compactIfQuiet();checkBackground();acceptCursor();markPoll(files,repair);settled();if(backgroundSync?.active&&generation===cleanGeneration)endBackground();schedule(generation!==cleanGeneration?EDIT_DELAY:LIVE_POLL);return}
+  const knownFiles=new Set(meta.files),unseen=files.filter(f=>!knownFiles.has(f.id)&&!skipped.has(f.id));if(!unseen.length&&generation===cleanGeneration&&recordDigest&&meta.published===recordDigest&&!meta.deferred){await compactIfQuiet();checkBackground();acceptCursor();markPoll(files,repair);settled();if(backgroundSync?.active&&generation===cleanGeneration)endBackground();schedule(generation!==cleanGeneration?EDIT_DELAY:LIVE_POLL);return}
   diagnostic.begin();status('Syncing','Live sync · checking saved changes');
   // Persist local clocks before waiting on remote downloads. With no downloads,
   // the pre-upload transaction below can save those clocks once.
@@ -178,7 +202,12 @@ async function cycle(){
    await persist(captured,null,expected);
   }
   const known=new Set(meta.files),remote=[];let cloudHashes=[];
-  for(const file of [...files].sort((a,b)=>String(b.createdTime).localeCompare(String(a.createdTime)))){if(known.has(file.id))continue;diagnostic.stage('download');const result=await call('download',{fileId:file.id,objectResult:true,lazyResult:true,dataset:meta.dataset});const snapshot=(typeof result.snapshot==='string'?JSON.parse(result.snapshot):result.snapshot),records=await crdt.verify(snapshot,meta.dataset);diagnostic.stage('hash');remote.push(...records);cloudHashes.push(await recordRevision(records));known.add(file.id);for(const covered of snapshot.auto.coveredFiles||[])known.add(covered)}
+  for(const file of [...files].sort((a,b)=>String(b.createdTime).localeCompare(String(a.createdTime)))){if(known.has(file.id)||skipped.has(file.id))continue;diagnostic.stage('download');let snapshot,records;
+   try{const result=await call('download',{fileId:file.id,objectResult:true,lazyResult:true,dataset:meta.dataset});snapshot=(typeof result.snapshot==='string'?JSON.parse(result.snapshot):result.snapshot);records=await crdt.verify(snapshot,meta.dataset);failures.delete(file.id)}
+   catch(e){if(!unreadable(e))throw e;const count=(failures.get(file.id)?.count||0)+1;failures.set(file.id,{count,reason:e.message});if(count<3)throw e;
+    // A damaged copy, or one from a newer app version, must not block every other change. Its sender's next full checkpoint covers it.
+    skipped.set(file.id,{reason:e.message,at:Date.now()});failures.delete(file.id);continue}
+   diagnostic.stage('hash');for(const r of records)remote.push(r);cloudHashes.push(await recordRevision(records));known.add(file.id);for(const covered of snapshot.auto.coveredFiles||[]){known.add(covered);skipped.delete(covered)}}
   if(!available()||!meta.enabled){waitForWorkspace();return}
   // Capture intervening edits before learning remote clocks; they are concurrent, not overwrites.
   diagnostic.stage('capture');
@@ -201,17 +230,19 @@ async function cycle(){
   }
   if(meta.published!==digest){
    const optimized=!!transport.optimized?.(),revisions=recordClocks(meta.records),checkpoint=!meta.publishedRecords||(meta.incrementalUploads||0)>=49,changed=checkpoint?null:meta.records.filter(r=>meta.publishedRecords[r.id]!==revisions[r.id]).map(r=>r.id);
-   const snapshot=await crdt.envelope(meta,app.getState(),changed);const result=await call('upload',{snapshot,optimized,dataset:meta.dataset});next=clone(meta);next.published=digest;next.publishedRecords=revisions;next.incrementalUploads=checkpoint?0:(meta.incrementalUploads||0)+1;next.incrementalHistory=true;next.publishedFile=result.id;next.publishedRevision=snapshot.revision;if(result.id&&!next.files.includes(result.id))next.files.push(result.id);await persist(next)
+   const snapshot=await crdt.envelope(meta,app.getState(),changed);const result=await call('upload',{snapshot,optimized,dataset:meta.dataset});next=clone(meta);next.published=digest;next.publishedRecords=revisions;next.incrementalUploads=checkpoint?0:(meta.incrementalUploads||0)+1;next.incrementalHistory=true;next.publishedCheckpoint=!changed&&result.checkpoint!==false;next.publishedFile=result.id;next.publishedRevision=snapshot.revision;if(result.id&&!next.files.includes(result.id))next.files.push(result.id);await persist(next)
   }
   expected=state();next=await captureSaved(meta,app.getState());diagnostic.stage('hash');recordDigest=capturedGeneration===digestGeneration?digest:await recordRevision(next.records);const stillPending=recordDigest!==meta.published;next.lastSynced=new Date().toISOString();if(!stillPending)next.__resumeDigest=recordDigest;await persist(next,null,expected);retry=3000;retryUntil=0;cleanGeneration=capturedGeneration;markPoll(files,repair);
   if(meta.missing?.length||meta.conflicts?.length)status('Needs attention','Conflicting BOARD versions are preserved; open the cloud menu');else if(stillPending)status('Pending');else settled();
-  if(meta.cleanupEnabled&&!meta.incrementalHistory&&meta.publishedFile&&!stillPending){try{const retentionFiles=await transport.list({silent:true,expectedAccount:meta.account,dataset:meta.dataset});for(const file of SilverlightRetention.candidates(retentionFiles,meta)){await transport.request('prune',{silent:true,expectedAccount:meta.account,fileId:file.id,replacementId:meta.publishedFile,dataset:meta.dataset,device:meta.device,revision:meta.publishedRevision})}}catch{message='Sync completed; old-copy cleanup will retry after the next upload.'}}
+  if(!stillPending)await cleanupOld();
   checkBackground();
   acceptCursor();
   if(meta.deferred&&backgroundSync?.active){waitForWorkspace();return}
   diagnostic.finish(meta.conflicts?.length||meta.missing?.length?'attention':'complete');
   const pending=stillPending||generation!==cleanGeneration;
   if(backgroundSync?.active&&!pending)endBackground();
+  if(!pending)flushHiddenUntil=0;
+  arm();
   schedule(pending?EDIT_DELAY:LIVE_POLL);
  }catch(error){
   sessionCache=null;capturedGeneration=-1;fullCapture=true;
@@ -220,9 +251,18 @@ async function cycle(){
   if(stopped){
    diagnostic.finish('waiting');endBackground();status('Pending',stopped);
    scheduler.cancel();retryUntil=Date.now()+15000;schedule(15000);
+  }else if(DEFERRED.test(error?.message||'')){
+   // Local edits or an open gesture are not failures: try again soon without growing the backoff.
+   diagnostic.finish('waiting');status('Pending','Waiting for your edits to settle');
+   scheduler.cancel();retryUntil=0;schedule(1000);
+  }else if(/session expired/i.test(error?.message||'')&&Date.now()-authRetryAt>300000){
+   // Access tokens expire about hourly. Reauthorize silently once before reporting a problem.
+   authRetryAt=Date.now();diagnostic.finish('retry',error,500);
+   scheduler.cancel();retryUntil=0;schedule(500);
   }else{
-   diagnostic.finish('retry',error,retry);status(navigator.onLine?'Pending':'Offline',error.message);
-   scheduler.cancel();retryUntil=Date.now()+retry;schedule(retry);retry=Math.min(retry*2,60000);
+   diagnostic.finish('retry',error,retry);status(navigator.onLine&&!OFFLINE.test(error?.message||'')?'Pending':'Offline',error.message);
+   const wait=Math.round(retry*(0.8+Math.random()*0.4));
+   scheduler.cancel();retryUntil=Date.now()+wait;schedule(wait);retry=Math.min(retry*2,60000);
   }
  }finally{running=false}
 }
@@ -266,7 +306,7 @@ function decorate(){const dialog=document.querySelector('#modalRoot .modal');if(
  function button(id,title,fn){const b=document.createElement('button');b.id=id;b.dataset.driveAction='';b.className='outline';b.textContent=title;b.onclick=fn;actions.append(b)}
  button('autoEnable',meta?.enabled?'Pause live sync':'Enable live sync',()=>meta?.enabled?pause().then(transport.show).catch(e=>status('Needs attention',e.message)):enable());
  if(meta?.enabled){button('autoNow','Sync now',requestSync);if(backgroundSync)actions.querySelector('#autoNow').disabled=true;if(meta.conflicts?.length||meta.missing?.length)button('autoResolve','Review conflicts',conflicts)}
- button('autoRetention',meta?.cleanupEnabled?'Disable old-copy cleanup':'Set up old-copy cleanup',()=>{app.modal('Old cloud-copy cleanup','<p>Optional: automatically delete this device’s already-merged automatic copies older than 30 days, keeping at least its 10 newest copies and a newly confirmed complete replacement. Manual copies, other devices’ copies, and shared image parts are kept. This does not reclaim shared image storage. Google app-data deletion is permanent.</p>','<button id="retentionCancel" class="outline">Cancel</button><button id="retentionSave" class="primary">'+(meta?.cleanupEnabled?'Disable cleanup':'Enable cleanup')+'</button>');document.querySelector('#retentionCancel').onclick=transport.show;document.querySelector('#retentionSave').onclick=async()=>{if(running||!meta)return;try{const next=clone(meta);next.cleanupEnabled=!next.cleanupEnabled;await persist(next);transport.show()}catch(e){status('Needs attention',e.message)}}});
+ button('autoRetention',cleanupOn()?'Disable old-copy cleanup':'Enable old-copy cleanup',()=>{app.modal('Old cloud-copy cleanup','<p>On by default: automatically delete this device’s already-merged automatic copies older than 30 days, keeping at least its 10 newest copies and a newly confirmed complete replacement. Manual copies, other devices’ copies, and shared image parts are kept. This does not reclaim shared image storage. Cleanup runs after this device uploads a complete checkpoint. Google app-data deletion is permanent.</p>','<button id="retentionCancel" class="outline">Cancel</button><button id="retentionSave" class="primary">'+(cleanupOn()?'Disable cleanup':'Enable cleanup')+'</button>');document.querySelector('#retentionCancel').onclick=transport.show;document.querySelector('#retentionSave').onclick=async()=>{if(running||!meta)return;try{const next=clone(meta);next.cleanupEnabled=!cleanupOn();await persist(next);transport.show()}catch(e){status('Needs attention',e.message)}}});
  button('autoDiagnostics','Download sync diagnostics',downloadDiagnostics);
  const saveStatus=document.createElement('p');saveStatus.id='autoDiagnosticStatus';saveStatus.setAttribute('role','status');
  if(backgroundBridge){
@@ -275,7 +315,7 @@ function decorate(){const dialog=document.querySelector('#modalRoot .modal');if(
  }
  panel.append(saveStatus,actions);dialog.querySelector('.actions').before(panel);drawBackgroundControls();diagnosticFeedback(diagnosticSaveStatus,diagnosticSaving);status(label,message);
 }
-async function start(){if(started)return;started=true;try{meta=await app.readSync();if(meta?.version!==1)meta=null;if(meta?.enabled){const stamp=generation;let resumed=null;try{resumed=await app.resumeSync?.(meta)}catch{}if(resumed&&generation===stamp){if(!meta.publishedRecords)meta.publishedRecords=recordClocks(meta.records);recordDigest=resumed;capturedGeneration=generation;cleanGeneration=generation;fullCapture=false}status('Pending',resumed?'Checking for cloud changes':'Starting live sync');schedule(0)}}catch(e){status('Needs attention',e.message)}}
-window.addEventListener('online',wake);window.addEventListener('offline',()=>{if(meta?.enabled)status('Offline','Changes stay saved on this device')});window.addEventListener('focus',wake);window.addEventListener('silverlight-resume',wake);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')wake();else if(!canRunHidden())scheduler.cancel()});
+async function start(){if(started)return;started=true;try{meta=await app.readSync();if(meta?.version!==1)meta=null;if(meta?.enabled){const stamp=generation;let resumed=null;try{resumed=await app.resumeSync?.(meta)}catch{}if(resumed&&generation===stamp){if(!meta.publishedRecords)meta.publishedRecords=recordClocks(meta.records);recordDigest=resumed;capturedGeneration=generation;cleanGeneration=generation;fullCapture=false}status('Pending',resumed?'Checking for cloud changes':'Starting live sync');schedule(0);arm()}}catch(e){status('Needs attention',e.message)}}
+window.addEventListener('online',wake);window.addEventListener('offline',()=>{if(meta?.enabled)status('Offline','Changes stay saved on this device')});window.addEventListener('focus',wake);window.addEventListener('silverlight-resume',wake);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){flushHiddenUntil=0;wake();return}if(canRunHidden())return;if(hasUnsent()){flushHiddenUntil=Date.now()+120000;schedule(0)}else scheduler.cancel()});
 return {start,changed,pause,decorate,wake:()=>{retryUntil=0;schedule(0)},isRunning:()=>running};
 };
