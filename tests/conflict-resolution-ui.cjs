@@ -4,10 +4,10 @@ try{for(const mobile of [false,true])for(const choice of [0,1,2]){
  const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:1280,height:900}});
  await server.attach(page);await page.goto(server.url);
  await page.evaluate(async()=>{
-  const board=title=>({id:'synthetic',title,cards:[{id:'note',kind:'text',body:'<p>Readable <b>research</b> &amp; notes</p>',x:0,y:0}],connections:[]});
+  const board=(title,extra='')=>({id:'synthetic',title,cards:[{id:'note',kind:'text',body:'<p>Readable <b>research</b> &amp; notes'+extra+'</p>',x:0,y:0}],connections:[]});
   let workspace={boards:[board('Version A')],tabs:[],views:{},active:null};
   const a=await SilverlightAuto.capture(SilverlightAuto.empty('a','test','account'),workspace);
-  const b=await SilverlightAuto.capture(SilverlightAuto.empty('b','test','account'),{...workspace,boards:[board('Version B')]});
+  const b=await SilverlightAuto.capture(SilverlightAuto.empty('b','test','account'),{...workspace,boards:[board('Version B',' revised')]});
   let meta={...a,enabled:true,records:SilverlightAuto.merge(a.records,b.records),conflicts:['synthetic'],missing:[]};
   window.fixture={original:JSON.stringify(meta),fail:true,writes:0};
   const app={ready:()=>true,canSync:()=>true,getState:()=>workspace,readSync:async()=>meta,
