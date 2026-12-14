@@ -1,3 +1,8 @@
+# Archives of Arcanum 0.18.8 — Codex library and pinch zoom
+
+- The Codex library shows one row per layer and book. Layers collapse, their actions sit behind a menu button, and the dialog buttons stay on screen.
+- Pinch with two fingers to zoom and pan the home screen.
+
 # Archives of Arcanum 0.18.7 — conflict review and safe deletion
 
 - Deleting a Board no longer deletes nested Boards that another Board still contains. This protects existing conflict copies.
