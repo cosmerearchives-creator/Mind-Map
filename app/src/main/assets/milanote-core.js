@@ -72,6 +72,15 @@ function flatPlan(entries,selected={}){
  }
  return {mode:'flat',nodes,groups,roots,issues};
 }
-function deletionSet(boards,id,recursive){const set=new Set([id]);if(recursive){let changed=true;while(changed){changed=false;for(const b of boards)if(set.has(b.id))for(const c of [...(b.cards||[]),...(b.unsorted||[])])if(c.kind==='nested'&&!c.tagReference&&!set.has(c.boardId)){set.add(c.boardId);changed=true}}}return set}
+/* A nested Board that a surviving Board also nests (conflict copies, duplicates) is shared: keep it and its subtree. */
+function deletionSet(boards,ids,recursive){
+ const roots=new Set([].concat(ids)),set=new Set(roots),byId=new Map(boards.map(b=>[b.id,b]));
+ const children=b=>[...(b?.cards||[]),...(b?.unsorted||[])].filter(c=>c.kind==='nested'&&!c.tagReference).map(c=>c.boardId);
+ if(!recursive)return set;
+ for(const id of set)for(const child of children(byId.get(id)))set.add(child);
+ const kept=boards.filter(b=>!set.has(b.id));
+ for(const b of kept)for(const id of children(b))if(set.has(id)&&!roots.has(id)){set.delete(id);if(byId.has(id))kept.push(byId.get(id))}
+ return set;
+}
 const api={mul,point,box,inside,hit,distance,area,decode,recognize,rich,linesOf,folderPlan,flatPlan,exportedName,canonicalName,deletionSet,esc};if(typeof module!=='undefined')module.exports=api;else root.MilanoteCore=api;
 })(globalThis);
