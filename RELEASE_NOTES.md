@@ -1,3 +1,10 @@
+# Archives of Arcanum 0.18.7 — conflict review and safe deletion
+
+- Deleting a Board no longer deletes nested Boards that another Board still contains. This protects existing conflict copies.
+- Conflict review shows each Board's parent, marks the version on this device, and lists the Stickies that differ.
+- Keeping one version no longer creates conflict-copy Boards. Every version is saved in Local recovery first.
+- Keep all gives each copy its own nested Boards, and two devices resolving the same conflict create one set of copies.
+
 # Archives of Arcanum 0.18.6 — large workspace performance
 
 - Selecting Stickies on dense Boards takes less time. Home search and startup do less repeated work when a workspace contains many Boards.
