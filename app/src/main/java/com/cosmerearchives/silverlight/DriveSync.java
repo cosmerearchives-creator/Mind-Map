@@ -32,9 +32,11 @@ final class DriveSync {
     private static final int LIMIT = 256 * 1024 * 1024;
     private final Activity activity;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    private final ExecutorService transfers = Executors.newFixedThreadPool(3);
+    private final ExecutorService transfers = Executors.newFixedThreadPool(8);
     private final Set<String> listed = new HashSet<>();
     private String token;
+    // The account cannot change without a new access token, so identify it once per token.
+    private String accountId, accountToken;
     private JSONObject current;
     private JavaScriptReplyProxy reply;
     DriveSync(Activity activity) { this.activity = activity; }
@@ -77,10 +79,14 @@ final class DriveSync {
         executor.execute(() -> {
             try {
                 String op = request.getString("op"); JSONObject result;
-                JSONObject user = new JSONObject(call("GET", "https://www.googleapis.com/drive/v3/about?fields=user(permissionId)", null, null)).getJSONObject("user");
-                String accountId = user.getString("permissionId");
+                if ("connect".equals(op) || accountId == null || token == null || !token.equals(accountToken)) {
+                    String requestToken = token;
+                    accountId = new JSONObject(call("GET", "https://www.googleapis.com/drive/v3/about?fields=user(permissionId)", null, null)).getJSONObject("user").getString("permissionId");
+                    accountToken = requestToken;
+                }
+                String accountId = this.accountId;
                 if (request.has("expectedAccount") && !accountId.equals(request.getString("expectedAccount"))) throw new Exception("Google account changed. Reconnect the original account before syncing.");
-                if ("connect".equals(op) || "session".equals(op)) result = new JSONObject().put("platform", "Android").put("connected",true).put("accountId",accountId).put("features",new JSONArray().put("fast-transfer-v3").put("parallel-parts-v1").put("drive-changes-v1"));
+                if ("connect".equals(op) || "session".equals(op)) result = new JSONObject().put("platform", "Android").put("connected",true).put("accountId",accountId).put("features",new JSONArray().put("fast-transfer-v3").put("parallel-parts-v1").put("parallel-parts-v2").put("drive-changes-v1"));
                 else if ("changes".equals(op)) {
                     String dataset=request.getString("dataset"),page=request.optString("pageToken");
                     if(!dataset.matches("[A-Za-z0-9_-]{1,300}"))throw new Exception("Invalid sync workspace ID.");
@@ -111,12 +117,12 @@ final class DriveSync {
                             query += " and createdTime >= '" + after + "'";
                         }
                     }
-                    result = new JSONObject(call("GET", API + "?spaces=appDataFolder&pageSize=100&fields=" + enc("files(id,name,createdTime,appProperties),nextPageToken") + "&q=" + enc(query) + (page.isEmpty()?"":"&pageToken="+enc(page)), null, null));
+                    result = new JSONObject(call("GET", API + "?spaces=appDataFolder&pageSize=1000&fields=" + enc("files(id,name,createdTime,appProperties),nextPageToken") + "&q=" + enc(query) + (page.isEmpty()?"":"&pageToken="+enc(page)), null, null));
                     JSONArray files = result.optJSONArray("files");
                     if (files == null) { files = new JSONArray(); result.put("files",files); }
                     for (int i=0;i<files.length();i++) listed.add(files.getJSONObject(i).getString("id"));
                 } else if ("batch".equals(op)) {
-                    JSONArray items=request.getJSONArray("requests");if(items.length()<1||items.length()>3)throw new Exception("A transfer batch permits one to three parts.");
+                    JSONArray items=request.getJSONArray("requests");if(items.length()<1||items.length()>8)throw new Exception("A transfer batch permits one to eight parts.");
                     java.util.List<java.util.concurrent.Callable<JSONObject>> jobs=new java.util.ArrayList<>();
                     for(int i=0;i<items.length();i++){final JSONObject item=items.getJSONObject(i);jobs.add(()->{JSONObject entry=new JSONObject();try{JSONObject value;
                         if("download".equals(item.optString("op"))){String id=item.getString("fileId");if(!listed.contains(id)||!id.matches("[A-Za-z0-9_-]+"))throw new Exception("Choose a listed transfer part.");value=new JSONObject().put("snapshot",download.read(id));}
@@ -219,10 +225,24 @@ final class DriveSync {
             }
             int code=connection.getResponseCode();
             if(code==401){String expired=token;token=null;Identity.getAuthorizationClient(activity).clearToken(ClearTokenRequest.builder().setToken(expired).build());throw new Exception("Google session expired. Connect Google and retry.");}
-            if(code==403)throw new Exception("Google Drive access was refused. Check Drive API, consent test users, scope and available storage.");
-            if(code<200||code>=300)throw new Exception("Google Drive returned HTTP "+code+". Local BOARDS are unchanged. Check cloud copies before retrying an upload.");
+            if(code<200||code>=300){
+                String reason=errorReason(connection);
+                if("storageQuotaExceeded".equals(reason)||"quotaExceeded".equals(reason))throw new Exception("Google Drive storage is full. Free up space in Google Drive, then sync again. Local BOARDS are unchanged.");
+                if(code==429||"rateLimitExceeded".equals(reason)||"userRateLimitExceeded".equals(reason))throw new Exception("Google Drive asked the app to slow down (HTTP "+code+"). Sync will retry automatically.");
+                if(code==403)throw new Exception("Google Drive access was refused. Check Drive API, consent test users, scope and available storage.");
+                throw new Exception("Google Drive returned HTTP "+code+". Local BOARDS are unchanged. Check cloud copies before retrying an upload.");
+            }
             try(InputStream input=connection.getInputStream();ByteArrayOutputStream output=new ByteArrayOutputStream()){byte[] buffer=new byte[16384];int count;while((count=input.read(buffer))!=-1){if(output.size()+count>LIMIT)throw new Exception("Cloud snapshot exceeds the transfer limit.");output.write(buffer,0,count);if(progress!=null)progress.received(count);}return output.toString("UTF-8");}
         } finally {connection.disconnect();}
+    }
+    private static String errorReason(HttpURLConnection connection){
+        try(InputStream input=connection.getErrorStream()){
+            if(input==null)return "";
+            ByteArrayOutputStream output=new ByteArrayOutputStream();byte[] buffer=new byte[4096];int count;
+            while((count=input.read(buffer))!=-1&&output.size()<65536)output.write(buffer,0,count);
+            JSONArray errors=new JSONObject(output.toString("UTF-8")).getJSONObject("error").optJSONArray("errors");
+            return errors==null||errors.length()==0?"":errors.getJSONObject(0).optString("reason");
+        }catch(Exception ignored){return "";}
     }
     private static String enc(String s)throws Exception{return URLEncoder.encode(s,"UTF-8");}
     private void finish(JSONObject result,String error){if(current==null)return;respond(reply,current.optString("id"),result,error);current=null;reply=null;}

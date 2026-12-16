@@ -20,6 +20,7 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.view.View;
+import androidx.webkit.JavaScriptReplyProxy;
 import androidx.webkit.WebViewAssetLoader;
 import androidx.webkit.WebViewClientCompat;
 import androidx.webkit.WebViewCompat;
@@ -45,6 +46,9 @@ public class MainActivity extends Activity {
     private BackgroundSyncService.Session backgroundSync;
     private static final int SYNC_NOTIFICATIONS = 508;
     private Runnable startAfterNotificationPermission;
+    // Live sync arms this while edits or a first sync are unsent, so leaving the app can start background sync while still in the foreground.
+    private String armedSyncId;
+    private JavaScriptReplyProxy armedSyncProxy;
     private ArcanumShare arcanumShare;
 
     @Override public void onCreate(Bundle state) {
@@ -95,15 +99,15 @@ public class MainActivity extends Activity {
                         String id = request.getString("id");
                         if (!id.matches("[a-f0-9-]{36}")) return;
                         String operation = request.getString("op");
-                        if ("begin".equals(operation) && backgroundSync == null && startAfterNotificationPermission == null) {
-                            Runnable begin = () -> backgroundSync = BackgroundSyncService.begin(this, id, status -> {
-                                if ("interrupted".equals(status)) backgroundSync = null;
-                                try { proxy.postMessage(new JSONObject().put("id", id).put("status", status).toString()); }
-                                catch (Exception ignored) { /* The WebView may have closed. */ }
-                            });
+                        if ("arm".equals(operation)) {
+                            if (request.optBoolean("pending")) { armedSyncId = id; armedSyncProxy = proxy; }
+                            else if (id.equals(armedSyncId)) { armedSyncId = null; armedSyncProxy = null; }
+                        } else if ("begin".equals(operation) && backgroundSync == null && startAfterNotificationPermission == null) {
+                            Runnable begin = () -> startBackgroundSync(id, proxy);
                             if (Build.VERSION.SDK_INT >= 33
                                 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
-                                && !getPreferences(MODE_PRIVATE).getBoolean("syncNotificationAsked", false)) {
+                                && !getPreferences(MODE_PRIVATE).getBoolean("syncNotificationAsked", false)
+                                && !request.optBoolean("quiet")) {
                                 startAfterNotificationPermission = begin;
                                 getPreferences(MODE_PRIVATE).edit().putBoolean("syncNotificationAsked", true).apply();
                                 requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, SYNC_NOTIFICATIONS);
@@ -277,7 +281,25 @@ public class MainActivity extends Activity {
             }
         });
     }
-    @Override protected void onPause() { if(backupFiles!=null)backupFiles.pause(); super.onPause(); }
+    private void startBackgroundSync(String id, JavaScriptReplyProxy proxy) {
+        backgroundSync = BackgroundSyncService.begin(this, id, status -> {
+            if ("interrupted".equals(status)) backgroundSync = null;
+            try { proxy.postMessage(new JSONObject().put("id", id).put("status", status).toString()); }
+            catch (Exception ignored) { /* The WebView may have closed. */ }
+        });
+    }
+    @Override protected void onPause() {
+        if (backupFiles != null) backupFiles.pause();
+        // Start while the activity is still in the foreground: Android 12+ refuses foreground services started later from the background.
+        if (armedSyncId != null && backgroundSync == null && startAfterNotificationPermission == null) {
+            String id = armedSyncId;
+            JavaScriptReplyProxy proxy = armedSyncProxy;
+            armedSyncId = null;
+            armedSyncProxy = null;
+            startBackgroundSync(id, proxy);
+        }
+        super.onPause();
+    }
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (requestCode == SYNC_NOTIFICATIONS && startAfterNotificationPermission != null) {
