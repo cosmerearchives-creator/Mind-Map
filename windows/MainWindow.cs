@@ -160,7 +160,7 @@ public sealed class MainWindow : Form
                 .Select(r => new { Release = r, Tag = r.GetProperty("tag_name").GetString() ?? "" })
                 .Where(r => !r.Release.GetProperty("prerelease").GetBoolean() &&
                             r.Tag.StartsWith("v", StringComparison.Ordinal) && Version.TryParse(r.Tag[1..], out _))
-                .Where(r => r.Release.GetProperty("assets").EnumerateArray().Any(a => a.GetProperty("name").GetString() is "Archives-of-Arcanum-Setup.exe" or "Silverlight-Setup.exe"))
+                .Where(r => r.Release.GetProperty("assets").EnumerateArray().Any(a => a.GetProperty("name").GetString() == "Archives-of-Arcanum-Setup.exe"))
                 .OrderByDescending(r => Version.Parse(r.Tag[1..]))
                 .FirstOrDefault();
 
@@ -179,8 +179,7 @@ public sealed class MainWindow : Form
             }
 
             var asset = newest.Release.GetProperty("assets").EnumerateArray()
-                .OrderByDescending(a => a.GetProperty("name").GetString() == "Archives-of-Arcanum-Setup.exe")
-                .FirstOrDefault(a => a.GetProperty("name").GetString() is "Archives-of-Arcanum-Setup.exe" or "Silverlight-Setup.exe");
+                .FirstOrDefault(a => a.GetProperty("name").GetString() == "Archives-of-Arcanum-Setup.exe");
             if (asset.ValueKind == JsonValueKind.Undefined)
             {
                 if (manual) MessageBox.Show("A newer Windows release exists, but its installer isn't available yet.", "Archives of Arcanum");

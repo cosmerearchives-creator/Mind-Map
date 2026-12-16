@@ -7,3 +7,5 @@ Only selected Stickies display their connection + control. Ctrl+click Board navi
 Breadcrumbs show the owned ancestry, excluding the current Board already named by its tab. Shortcut navigation resolves the destination's owning path. Cycles are guarded. The sync icon exposes details through tooltip/accessible name and opens the cloud dialog. No sync status text replaces the breadcrumb path.
 
 Windows menu auto-hide uses a native form message filter with a WebView key-event fallback. Alt reveals the native menu, Escape/actions/canvas focus hide it. Native compilation is covered by CI; physical keyboard/focus behavior requires Windows device verification.
+
+Backspace returns to the previous Board (the same history as the ← Back button) when no Sticky is selected and focus is not in a text field, editor, dialog, menu or drawing. With a Sticky selected, or while typing, Backspace keeps its normal behavior. When there is no earlier Board in the history, Backspace does nothing.

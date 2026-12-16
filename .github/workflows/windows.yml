@@ -95,5 +95,5 @@ jobs:
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=0.18.8" "windows/installer.iss"
       - uses: actions/upload-artifact@v4
         with:
-          name: Silverlight-Windows-Installer
-          path: windows/output/Silverlight-Setup.exe
+          name: Archives-of-Arcanum-Windows-Installer
+          path: windows/output/Archives-of-Arcanum-Setup.exe
