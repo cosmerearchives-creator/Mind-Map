@@ -1,0 +1,18 @@
+const {chromium}=require('playwright'),assert=require('node:assert/strict');
+(async()=>{const server=await require('./serve-assets.cjs')(),browser=await chromium.launch({channel:'msedge',headless:true});try{const page=await browser.newPage({viewport:{width:1280,height:800}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+await page.addInitScript(()=>{if(!localStorage.seeded){localStorage.seeded='1';localStorage.setItem('openboard.v1',JSON.stringify({boards:[{id:'a',title:'A',cards:[{id:'n',title:'',body:'First',x:80,y:80,width:320,height:240,color:'#ffffff'},{id:'m',title:'',body:'Second',x:500,y:80,width:220,height:140}],connections:[]}],tabs:['a'],views:{}}))}});
+await page.goto(server.url);await page.locator('[data-board="a"]').click();await page.locator('[data-card="n"]').waitFor();
+const read=async()=>{await page.waitForTimeout(500);return Object.fromEntries((await require('./read-workspace.cjs')(page)).boards[0].cards.map(c=>[c.id,c.color]))};
+assert.equal(await page.locator('.stickyOptionsBar').count(),0,'no options before a selection');
+const before=(await page.locator('[data-card="n"]').boundingBox()).y;
+await page.locator('[data-card="n"]').click();await page.locator('#sharedFormatting .stickyOptionsBar').waitFor();
+assert.ok(Math.abs((await page.locator('[data-card="n"]').boundingBox()).y-before)<2,'the canvas stays put when the options appear');
+await page.locator('.stickyOptionsBar [data-sticky-color="#f3df9f"]').click();await page.waitForTimeout(200);
+assert.equal((await read()).n,'#f3df9f');assert.equal(await page.locator('.stickyOptionsBar .swatch.current').getAttribute('data-sticky-color'),'#f3df9f');
+await page.locator('[data-card="m"]').click({modifiers:['Shift']});await page.waitForTimeout(200);assert.equal(await page.locator('.stickyOptionsLabel').innerText(),'2 Stickies');
+await page.locator('.stickyOptionsBar [data-sticky-color="#d1e5f1"]').click();await page.waitForTimeout(200);assert.deepEqual(await read(),{n:'#d1e5f1',m:'#d1e5f1'});
+await page.keyboard.press('Control+z');await page.waitForTimeout(200);assert.deepEqual(await read(),{n:'#f3df9f',m:undefined});
+await page.mouse.click(900,600);await page.waitForTimeout(200);assert.equal(await page.locator('.stickyOptionsBar').count(),0,'options hide when nothing is selected');
+await page.locator('[data-card="n"]').dblclick();await page.locator('.directStickyEditor').waitFor();await page.waitForTimeout(200);assert.equal(await page.locator('.stickyOptionsBar').count(),0,'text formatting replaces the options while editing');assert.equal(await page.locator('#sharedFormatting .richToolbar').count(),1);
+await page.locator('#cancel').click();await page.waitForTimeout(300);await page.locator('[data-card="n"]').click();await page.locator('.stickyOptionsBar [data-sticky-settings]').click();await page.locator('#modalRoot #customColor').waitFor();
+assert.deepEqual(errors,[]);console.log('PASS: selected Stickies show color options in the top bar, apply to every selected Sticky, undo, and give way to text formatting while editing.')}finally{await browser.close();await server.close()}})().catch(e=>{console.error(e);process.exit(1)});
