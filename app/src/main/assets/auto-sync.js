@@ -208,6 +208,9 @@ async function cycle(){
     // A damaged copy, or one from a newer app version, must not block every other change. Its sender's next full checkpoint covers it.
     skipped.set(file.id,{reason:e.message,at:Date.now()});failures.delete(file.id);continue}
    diagnostic.stage('hash');for(const r of records)remote.push(r);cloudHashes.push(await recordRevision(records));known.add(file.id);for(const covered of snapshot.auto.coveredFiles||[]){known.add(covered);skipped.delete(covered)}}
+  // A new device downloads several partial snapshots. Their combined records may already match everything it holds,
+  // which lets it skip re-uploading the whole workspace right after joining.
+  if(remote.length&&cloudHashes.length>1){diagnostic.stage('hash');cloudHashes.push(await recordRevision(await crdt.merge([],remote)))}
   if(!available()||!meta.enabled){waitForWorkspace();return}
   // Capture intervening edits before learning remote clocks; they are concurrent, not overwrites.
   diagnostic.stage('capture');

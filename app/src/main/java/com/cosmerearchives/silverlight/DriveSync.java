@@ -32,9 +32,11 @@ final class DriveSync {
     private static final int LIMIT = 256 * 1024 * 1024;
     private final Activity activity;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    private final ExecutorService transfers = Executors.newFixedThreadPool(3);
+    private final ExecutorService transfers = Executors.newFixedThreadPool(8);
     private final Set<String> listed = new HashSet<>();
     private String token;
+    // The account cannot change without a new access token, so identify it once per token.
+    private String accountId, accountToken;
     private JSONObject current;
     private JavaScriptReplyProxy reply;
     DriveSync(Activity activity) { this.activity = activity; }
@@ -77,10 +79,14 @@ final class DriveSync {
         executor.execute(() -> {
             try {
                 String op = request.getString("op"); JSONObject result;
-                JSONObject user = new JSONObject(call("GET", "https://www.googleapis.com/drive/v3/about?fields=user(permissionId)", null, null)).getJSONObject("user");
-                String accountId = user.getString("permissionId");
+                if ("connect".equals(op) || accountId == null || token == null || !token.equals(accountToken)) {
+                    String requestToken = token;
+                    accountId = new JSONObject(call("GET", "https://www.googleapis.com/drive/v3/about?fields=user(permissionId)", null, null)).getJSONObject("user").getString("permissionId");
+                    accountToken = requestToken;
+                }
+                String accountId = this.accountId;
                 if (request.has("expectedAccount") && !accountId.equals(request.getString("expectedAccount"))) throw new Exception("Google account changed. Reconnect the original account before syncing.");
-                if ("connect".equals(op) || "session".equals(op)) result = new JSONObject().put("platform", "Android").put("connected",true).put("accountId",accountId).put("features",new JSONArray().put("fast-transfer-v3").put("parallel-parts-v1").put("drive-changes-v1"));
+                if ("connect".equals(op) || "session".equals(op)) result = new JSONObject().put("platform", "Android").put("connected",true).put("accountId",accountId).put("features",new JSONArray().put("fast-transfer-v3").put("parallel-parts-v1").put("parallel-parts-v2").put("drive-changes-v1"));
                 else if ("changes".equals(op)) {
                     String dataset=request.getString("dataset"),page=request.optString("pageToken");
                     if(!dataset.matches("[A-Za-z0-9_-]{1,300}"))throw new Exception("Invalid sync workspace ID.");
@@ -116,7 +122,7 @@ final class DriveSync {
                     if (files == null) { files = new JSONArray(); result.put("files",files); }
                     for (int i=0;i<files.length();i++) listed.add(files.getJSONObject(i).getString("id"));
                 } else if ("batch".equals(op)) {
-                    JSONArray items=request.getJSONArray("requests");if(items.length()<1||items.length()>3)throw new Exception("A transfer batch permits one to three parts.");
+                    JSONArray items=request.getJSONArray("requests");if(items.length()<1||items.length()>8)throw new Exception("A transfer batch permits one to eight parts.");
                     java.util.List<java.util.concurrent.Callable<JSONObject>> jobs=new java.util.ArrayList<>();
                     for(int i=0;i<items.length();i++){final JSONObject item=items.getJSONObject(i);jobs.add(()->{JSONObject entry=new JSONObject();try{JSONObject value;
                         if("download".equals(item.optString("op"))){String id=item.getString("fileId");if(!listed.contains(id)||!id.matches("[A-Za-z0-9_-]+"))throw new Exception("Choose a listed transfer part.");value=new JSONObject().put("snapshot",download.read(id));}

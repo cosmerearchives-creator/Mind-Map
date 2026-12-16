@@ -31,6 +31,7 @@ internal sealed class DriveSync : IDisposable
     private string? token;
     private DateTime expires;
     private bool busy;
+    private string? accountId, accountToken;
     private string DataFolder => dataFolder;
     private string RefreshFile => Path.Combine(DataFolder, "google-drive-session.bin");
 
@@ -57,10 +58,14 @@ internal sealed class DriveSync : IDisposable
                     await AuthorizeAsync(owner);
                 }
             }
-            using var accountDocument = JsonDocument.Parse(await SendAsync(HttpMethod.Get, "https://www.googleapis.com/drive/v3/about?fields=user(permissionId)"));
-            string accountId = accountDocument.RootElement.GetProperty("user").GetProperty("permissionId").GetString() ?? throw new InvalidOperationException("Google account could not be identified.");
+            // The account cannot change without a new access token, so identify it once per token instead of before every request.
+            if (op == "connect" || accountToken != token || accountId is null) {
+                using var accountDocument = JsonDocument.Parse(await SendAsync(HttpMethod.Get, "https://www.googleapis.com/drive/v3/about?fields=user(permissionId)"));
+                accountId = accountDocument.RootElement.GetProperty("user").GetProperty("permissionId").GetString() ?? throw new InvalidOperationException("Google account could not be identified.");
+                accountToken = token;
+            }
             if (request.TryGetProperty("expectedAccount", out var expectedAccount) && expectedAccount.GetString() != accountId) throw new InvalidOperationException("Google account changed. Reconnect the original account before syncing.");
-            if (op is "connect" or "session") return new { platform = "Windows", connected = true, accountId, features = new[] { "fast-transfer-v3", "parallel-parts-v1", "drive-changes-v1" } };
+            if (op is "connect" or "session") return new { platform = "Windows", connected = true, accountId, features = new[] { "fast-transfer-v3", "parallel-parts-v1", "parallel-parts-v2", "drive-changes-v1" } };
             if (op == "changes") {
                 string dataset = request.GetProperty("dataset").GetString() ?? "";
                 if (!System.Text.RegularExpressions.Regex.IsMatch(dataset, @"\A[A-Za-z0-9_-]{1,300}\z")) throw new InvalidOperationException("Invalid sync workspace ID.");
@@ -102,7 +107,7 @@ internal sealed class DriveSync : IDisposable
             }
             if (op == "batch") {
                 var items = request.GetProperty("requests").EnumerateArray().Select(x => x.Clone()).ToArray();
-                if (items.Length < 1 || items.Length > 3) throw new InvalidOperationException("A transfer batch permits one to three parts.");
+                if (items.Length < 1 || items.Length > 8) throw new InvalidOperationException("A transfer batch permits one to eight parts.");
                 var results = await Task.WhenAll(items.Select(async item => {
                     try {
                         object result;
