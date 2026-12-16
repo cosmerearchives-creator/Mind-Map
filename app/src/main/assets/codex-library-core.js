@@ -34,5 +34,5 @@ async function search(boards,scope,column,query,{cancelled=()=>false,skip=0,limi
   if(more)return {results,more:true};progress(++scanned,entries.length);await new Promise(r=>setTimeout(r,0));
  }return {results,more:false};
 }
-const api={catalog,ancestors,descendants,validate,group,remove,books,scopeBooks,chapterBoards,search,plain};if(typeof module!=='undefined')module.exports=api;else root.SilverlightCodexLibrary=api;
+const api={catalog,ancestors,descendants,validate,group,remove,books,scopeBooks,chapterBoards,search,searchPattern,plain};if(typeof module!=='undefined')module.exports=api;else root.SilverlightCodexLibrary=api;
 })(globalThis);
