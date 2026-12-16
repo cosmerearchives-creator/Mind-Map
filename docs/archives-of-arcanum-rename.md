@@ -9,11 +9,11 @@ Visible branding changes include the app header, window title, menus, default we
 These legacy identifiers intentionally remain implementation details, not the public product name:
 
 - Android package `com.cosmerearchives.silverlight`, signing keys, version 0.10.1 and its existing download while mobile builds remain paused.
-- Windows installer AppId `{7D487C7E-2B7D-4F1A-AF1F-64A21437DE76}`, installation directory, executable `Silverlight.exe`, and `%LOCALAPPDATA%/Silverlight` data, credentials, and WebView profile.
+- Windows installer AppId `{7D487C7E-2B7D-4F1A-AF1F-64A21437DE76}` and `%LOCALAPPDATA%/Silverlight` data, credentials, and WebView profile. Existing installations keep their installation directory.
 - WebView origin `https://silverlight.local`, IndexedDB database `openboard-workspace`, local storage keys, JavaScript/native bridge names, serialized formats, clipboard types, and Google Drive properties/protocols.
 - Source repository `cosmerearchives-creator/Mind-Map`, existing release URLs, workflow artifact names, and build-secret names.
 
-The Windows release supplies only `Archives-of-Arcanum-Setup.exe`; the `Silverlight-Setup.exe` alias is no longer published, and the app looks only for the new name. Its local downloaded installer uses the new name. The installer retains its upgrade identity and replaces the old named Start-menu shortcut with the new one; desktop shortcuts remain opt-in.
+The Windows release supplies only `Archives-of-Arcanum-Setup.exe`; the `Silverlight-Setup.exe` alias is no longer published, and the app looks only for the new name. Its local downloaded installer uses the new name. The installer retains its upgrade identity and replaces the old named Start-menu shortcut with the new one; desktop shortcuts remain opt-in. The executable is `Archives-of-Arcanum.exe`; the installer removes the old `Silverlight.exe` files when upgrading, and new installations default to `Program Files\Archives of Arcanum`.
 
 ## Website and external settings
 
