@@ -10,15 +10,14 @@ public class UpdateAssetTest {
         return new JSONObject().put("name", name).put("browser_download_url",
             "https://github.com/cosmerearchives-creator/Mind-Map/releases/download/v0.18.1/" + name);
     }
-    @Test public void prefersNewNameAndSupportsLegacy() throws Exception {
-        JSONObject modern = asset("Archives-of-Arcanum.apk"), legacy = asset("Silverlight.apk");
-        assertEquals(modern.getString("browser_download_url"), MainActivity.updateAssetUrl(new JSONArray().put(legacy).put(modern)));
-        assertEquals(modern.getString("browser_download_url"), MainActivity.updateAssetUrl(new JSONArray().put(modern)));
-        assertEquals(legacy.getString("browser_download_url"), MainActivity.updateAssetUrl(new JSONArray().put(legacy)));
+    @Test public void usesOnlyArchivesOfArcanumApk() throws Exception {
+        JSONObject apk = asset("Archives-of-Arcanum.apk");
+        assertEquals(apk.getString("browser_download_url"), MainActivity.updateAssetUrl(new JSONArray().put(asset("Silverlight.apk")).put(apk)));
+        assertNull(MainActivity.updateAssetUrl(new JSONArray().put(asset("Silverlight.apk"))));
         assertNull(MainActivity.updateAssetUrl(new JSONArray().put(asset("Silverlight-Setup.exe"))));
-        modern.put("browser_download_url", "https://example.com/untrusted.apk");
-        assertEquals(legacy.getString("browser_download_url"), MainActivity.updateAssetUrl(new JSONArray().put(modern).put(legacy)));
-        assertNull(MainActivity.updateAssetUrl(new JSONArray().put(modern).put(JSONObject.NULL)));
+        apk.put("browser_download_url", "https://example.com/untrusted.apk");
+        assertNull(MainActivity.updateAssetUrl(new JSONArray().put(apk)));
+        assertNull(MainActivity.updateAssetUrl(new JSONArray().put(JSONObject.NULL)));
         assertNull(MainActivity.updateAssetUrl(null));
     }
 }
