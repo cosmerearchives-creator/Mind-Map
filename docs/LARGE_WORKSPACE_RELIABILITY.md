@@ -37,4 +37,4 @@ Verified restart checkpoints and promoted image chunks consume disk space. Hard 
 - Android workflow: compile/sign APK with original certificate, byte-compare all packaged assets, verify package/version; run production BackupIO against 512 MiB on a 32 MiB JVM heap. This tests the shared I/O algorithm, not Android ART/WebView total memory.
 - Native Windows authentication/transfer tests also reject unconfirmed server checksums and retain bounded parallel transfers.
 
-Release must pass both platform builds from the exact main commit and publish Archives-of-Arcanum.apk and retain the Silverlight-Setup.exe compatibility name. The release gate continues to refuse stale main commits or a missing platform build.
+Release must pass both platform builds from the exact main commit and publish Archives-of-Arcanum.apk and Archives-of-Arcanum-Setup.exe. The release gate continues to refuse stale main commits or a missing platform build.

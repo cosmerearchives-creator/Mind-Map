@@ -13,7 +13,7 @@ These legacy identifiers intentionally remain implementation details, not the pu
 - WebView origin `https://silverlight.local`, IndexedDB database `openboard-workspace`, local storage keys, JavaScript/native bridge names, serialized formats, clipboard types, and Google Drive properties/protocols.
 - Source repository `cosmerearchives-creator/Mind-Map`, existing release URLs, workflow artifact names, and build-secret names.
 
-The Windows release supplies both `Archives-of-Arcanum-Setup.exe` and an identical `Silverlight-Setup.exe` alias. Existing updaters require the alias. The renamed app accepts both, preferring the new name. Its local downloaded installer uses the new name. The installer retains its upgrade identity and replaces the old named Start-menu shortcut with the new one; desktop shortcuts remain opt-in.
+The Windows release supplies only `Archives-of-Arcanum-Setup.exe`; the `Silverlight-Setup.exe` alias is no longer published, and the app looks only for the new name. Its local downloaded installer uses the new name. The installer retains its upgrade identity and replaces the old named Start-menu shortcut with the new one; desktop shortcuts remain opt-in.
 
 ## Website and external settings
 

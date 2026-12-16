@@ -43,11 +43,9 @@ jobs:
           ANDROID_RUN: ${{ steps.builds.outputs.android }}
           RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          gh run download "$WINDOWS_RUN" --name Silverlight-Windows-Installer --dir dist --repo "$GITHUB_REPOSITORY"
-          FILES=(dist/Silverlight-Setup.exe)
-          test -s dist/Silverlight-Setup.exe
-          cp dist/Silverlight-Setup.exe dist/Archives-of-Arcanum-Setup.exe
-          FILES+=(dist/Archives-of-Arcanum-Setup.exe)
+          gh run download "$WINDOWS_RUN" --name Archives-of-Arcanum-Windows-Installer --dir dist --repo "$GITHUB_REPOSITORY"
+          test -s dist/Archives-of-Arcanum-Setup.exe
+          FILES=(dist/Archives-of-Arcanum-Setup.exe)
           if [ -n "$ANDROID_RUN" ]; then
             gh run download "$ANDROID_RUN" --name Archives-of-Arcanum-signed-APK --dir dist --repo "$GITHUB_REPOSITORY"
             test -s dist/Archives-of-Arcanum.apk
@@ -57,7 +55,7 @@ jobs:
           if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft > existing-release.json 2>/dev/null; then
             if [ "$(node -p "require('./existing-release.json').isDraft")" = false ]; then exit 0; fi
             gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json targetCommitish,assets > existing-release.json
-            node -e "const r=require('./existing-release.json');if(r.targetCommitish!==process.env.RELEASE_SHA||!(process.env.ANDROID_RUN?['Archives-of-Arcanum.apk','Silverlight-Setup.exe','Archives-of-Arcanum-Setup.exe']:['Silverlight-Setup.exe','Archives-of-Arcanum-Setup.exe']).every(n=>r.assets.some(a=>a.name===n)))process.exit(1)"
+            node -e "const r=require('./existing-release.json');if(r.targetCommitish!==process.env.RELEASE_SHA||!(process.env.ANDROID_RUN?['Archives-of-Arcanum.apk','Archives-of-Arcanum-Setup.exe']:['Archives-of-Arcanum-Setup.exe']).every(n=>r.assets.some(a=>a.name===n)))process.exit(1)"
           else
             gh release create "v$VERSION" "${FILES[@]}" --draft --title "Archives of Arcanum $VERSION" --notes-file RELEASE_NOTES.md --target "$RELEASE_SHA" --repo "$GITHUB_REPOSITORY"
           fi
