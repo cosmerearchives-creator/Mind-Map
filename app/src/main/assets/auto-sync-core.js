@@ -79,13 +79,43 @@ async function join(meta,w,remote){
  for(const s of adopted.seen)if(!next.seen.some(x=>x.id===s.id))next.seen.push(s);
  return next;
 }
+/* Copy ids come from the version's clock, so two devices resolving the same conflict
+   create the same copies instead of one set each. */
+function stableId(value){const text=core.canonical(value);let out='';for(const seed of [0x811c9dc5,0x01000193,0x9e3779b9,0x85ebca6b]){let h=seed;for(let i=0;i<text.length;i++)h=Math.imul(h^text.charCodeAt(i),0x01000193);out+=(h>>>0).toString(16).padStart(8,'0')}return 'copy-'+out}
+// A copy owns its nested Boards, so deleting it can never touch another version's content.
+function preserve(next,id,version){
+ const byId=new Map(next.records.map(r=>[r.id,r])),made=new Map();
+ function duplicate(source,oldId){
+  if(made.has(oldId))return made.get(oldId);
+  const newId=stableId([id,version.clock,oldId]);made.set(oldId,newId);
+  const board=copy(source);board.id=newId;
+  if(board.mirrors){board.cards||=[];for(const [key,record]of Object.entries(board.mirrors).sort(([a],[b])=>compare(a,b)))board.cards.push({...copy(record.content),id:stableId([newId,key]),x:40,y:40+board.cards.length*220});delete board.mirrors}
+  for(const card of [...(board.cards||[]),...(board.unsorted||[])]){delete card.mirror;if(card.kind!=='nested')continue;
+   if(card.boardId===oldId)card.boardId=newId;else if(made.has(card.boardId))card.boardId=made.get(card.boardId);
+   else if(!card.tagReference){const child=byId.get(card.boardId)?.versions.find(v=>v.board)?.board;if(child)card.boardId=duplicate(child,card.boardId)}}
+  if(oldId===id)board.title+=' (conflict copy)';
+  if(!byId.has(newId)){const record={id:newId,versions:[{clock:[[next.device,1]],board}]};byId.set(newId,record);next.records.push(record)}
+  return newId;
+ }
+ duplicate(version.board,id);
+}
+// What sets one version apart from the others, by Sticky.
+function differences(versions,index){
+ const list=b=>new Map([...(b?.cards||[]),...(b?.unsorted||[])].map(c=>[c.id,c])),content=c=>{const {x,y,collectionHidden,...rest}=c;return rest};
+ const mine=list(versions[index].board),others=versions.filter((v,i)=>i!==index&&v.board).map(v=>list(v.board)),out={only:[],missing:[],changed:[],moved:[]},seen=new Set();
+ for(const [cardId,card]of mine){const matches=others.map(o=>o.get(cardId)).filter(Boolean);if(!matches.length){if(others.length)out.only.push(card)}else if(matches.some(m=>!equal(content(m),content(card))))out.changed.push(card);else if(matches.some(m=>m.x!==card.x||m.y!==card.y))out.moved.push(card)}
+ for(const other of others)for(const [cardId,card]of other)if(!mine.has(cardId)&&!seen.has(cardId)){seen.add(cardId);out.missing.push(card)}
+ return out;
+}
+/* keepAll: every other version becomes a separate Board. Otherwise only the chosen
+   version remains; the caller saves the others in Local recovery first. */
 function resolve(meta,id,index,keepAll=false){
  const next=copy(meta),record=next.records.find(r=>r.id===id);if(!record)throw Error('BOARD conflict no longer exists.');
  const chosen=keepAll?record.versions.find(v=>v.board):record.versions[index];if(!chosen)throw Error('Version no longer exists.');
  const clock=tick(clockJoin(...record.versions.map(v=>v.clock)),next.device);
- // Resolution never discards alternative content: preserve it as independent BOARDS.
- for(const v of record.versions){if(!v.board||same(v.board,chosen.board))continue;const board=copy(v.board),newId=crypto.randomUUID();board.id=newId;board.title+=' (conflict copy)';for(const c of [...(board.cards||[]),...(board.unsorted||[])])delete c.mirror;if(board.mirrors){for(const r of Object.values(board.mirrors))board.cards.push({...copy(r.content),id:crypto.randomUUID(),x:40,y:40+board.cards.length*220});delete board.mirrors;}for(const c of board.cards)if(c.kind==='nested'&&c.boardId===id)c.boardId=newId;next.records.push({id:newId,versions:[{clock:[[next.device,1]],board}]})}
- record.versions=[{clock,board:copy(chosen.board),...(chosen.previous?{previous:chosen.previous}:{})}];next.published='';return next;
+ if(keepAll)for(const v of record.versions)if(v.board&&!same(v.board,chosen.board))preserve(next,id,v);
+ const previous=chosen.previous||(chosen.board===null?record.versions.find(v=>v.board)?.board:null);
+ record.versions=[{clock,board:copy(chosen.board),...(previous?{previous:copy(previous)}:{})}];next.published='';return next;
 }
 function recoverReference(meta,id){const next=copy(meta),r=next.records.find(r=>r.id===id),board=r?.versions.find(v=>v.board)?.board||r?.versions.find(v=>v.previous)?.previous;if(!board)throw Error('Restore this missing BOARD from Local recovery or a manual cloud copy, then retry.');r.versions=[{clock:tick(clockJoin(...r.versions.map(v=>v.clock)),next.device),board:copy(board)}];next.published='';return next}
 // Set iteration also visits newly discovered IDs. Each Board is expanded once,
@@ -125,5 +155,5 @@ async function verify(snapshot,dataset){
  if(await core.revision({workspace:snapshot.workspace,auto:snapshot.auto})!==snapshot.revision)throw Error('Automatic snapshot checksum mismatch. Local data was not replaced.');
  return merge(snapshot.auto.records,[]);
 }
-const api={FORMAT,semantic,same,clockJoin,dominates,normalize,materialize,merge,empty,capture,projection,observed,join,resolve,recoverReference,linkedBoardIds,envelope,verify};if(typeof module!=='undefined')module.exports=api;else root.SilverlightAuto=api;
+const api={FORMAT,semantic,same,clockJoin,dominates,normalize,materialize,merge,empty,capture,projection,observed,join,resolve,differences,recoverReference,linkedBoardIds,envelope,verify};if(typeof module!=='undefined')module.exports=api;else root.SilverlightAuto=api;
 })(globalThis);
