@@ -187,13 +187,11 @@ public class MainActivity extends Activity {
 
     static String updateAssetUrl(JSONArray assets) {
         if (assets == null) return null;
-        for (String name : new String[]{"Archives-of-Arcanum.apk", "Silverlight.apk"}) {
-            for (int i = 0; i < assets.length(); i++) {
-                JSONObject asset = assets.optJSONObject(i);
-                if (asset == null || !name.equals(asset.optString("name"))) continue;
-                String link = asset.optString("browser_download_url", "");
-                if (link.startsWith("https://github.com/cosmerearchives-creator/Mind-Map/releases/download/")) return link;
-            }
+        for (int i = 0; i < assets.length(); i++) {
+            JSONObject asset = assets.optJSONObject(i);
+            if (asset == null || !"Archives-of-Arcanum.apk".equals(asset.optString("name"))) continue;
+            String link = asset.optString("browser_download_url", "");
+            if (link.startsWith("https://github.com/cosmerearchives-creator/Mind-Map/releases/download/")) return link;
         }
         return null;
     }

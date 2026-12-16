@@ -126,10 +126,7 @@ jobs:
           print('PASS: Android package/version and every current shared asset match the release source')
           PY
           cp "$APK" Archives-of-Arcanum.apk
-          cp "$APK" Silverlight.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Silverlight-signed-APK
-          path: |
-            Archives-of-Arcanum.apk
-            Silverlight.apk
+          name: Archives-of-Arcanum-signed-APK
+          path: Archives-of-Arcanum.apk
