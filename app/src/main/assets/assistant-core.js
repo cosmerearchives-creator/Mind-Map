@@ -210,6 +210,81 @@
     return F.textSources(name, text, C).map((s, i) => ({ ...s, id: 'doc' + index + (i ? '.' + (i + 1) : ''), kind: 'document', title: s.label }));
   }
 
-  const api = { PROVIDERS, SYSTEM, TOOLS, MAX_TURNS, paragraphs, createTools, board, adapters, conversation, codexSources, documentSources };
+  /* Plan mode: no API key. The app writes a packet (instructions + numbered paragraphs) for the person to give to the
+     Claude or ChatGPT app they already pay for, then reads the JSON reply back into a proposal. */
+  const REPLY_SHAPE = '{"packet": "<packet id>", "title": "Board title", "summary": "One or two sentences.", "sections": [{"heading": "Section heading", "note": "optional", "items": [{"ref": "S1-12", "note": "optional short reason"}]}]}';
+  function hashText(text) { let h = 2166136261; for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36) + '.' + text.length; }
+  function packet(sources, request, { filter = '', whole = true, matchCase = false, id = 'AA-' + Math.random().toString(36).slice(2, 8).toUpperCase(), maxChars = 4 * 1024 * 1024 } = {}) {
+    request = String(request || '').trim();
+    if (!request) throw Error('Describe the Board you want.');
+    if (filter.trim()) F.terms(filter);
+    const manifest = { version: 1, id, request: request.slice(0, 2000), created: Date.now(), filter: String(filter).trim(), filterOptions: { matchCase: !!matchCase, whole: !!whole }, sources: [] }, blocks = [];
+    let paragraphsIn = 0, chars = 0;
+    for (const s of sources) {
+      let list = paragraphs(s.text);
+      if (filter.trim()) list = list.filter(p => F.find(s.text.slice(p.start, p.end), filter, { matchCase, whole }).length);
+      if (!list.length) continue;
+      const key = 'S' + (manifest.sources.length + 1);
+      manifest.sources.push({ key, id: s.id, kind: s.kind, label: s.label, hash: hashText(s.text) });
+      blocks.push('## [' + key + '] ' + s.label);
+      for (const p of list) { const t = s.text.slice(p.start, p.end).replace(/\s*\n\s*/g, ' '); blocks.push('[' + key + '-' + p.paragraph + '] ' + t); chars += t.length; paragraphsIn++; }
+      blocks.push('');
+      if (chars > maxChars) throw Error('That is more text than a chat can take. Search one book, or add words to "Only paragraphs that mention".');
+    }
+    if (!paragraphsIn) throw Error(filter.trim() ? 'No paragraphs mention ' + filter + '. Check the spelling or clear the filter.' : 'There is no text to send. Import a Codex book or attach a document.');
+    const text = [
+      'ARCHIVES OF ARCANUM BOARD REQUEST',
+      'Packet: ' + id,
+      '',
+      'REQUEST: ' + request,
+      '',
+      'INSTRUCTIONS',
+      'You are helping build a research Board in the Archives of Arcanum app. Below are numbered paragraphs from the person\'s books and documents' + (filter.trim() ? ' (only paragraphs that mention: ' + filter.trim() + ')' : '') + '. Each paragraph starts with a ref in square brackets, like [S1-12].',
+      'Choose the paragraphs that fit the REQUEST. Judge meaning, not just keywords; leave out passages that only mention a word without fitting the request. Use only refs that appear below, exactly as written. Do not quote the text; the app fills it in from the refs.',
+      'Group the passages into sections in a sensible order (reading order unless the request says otherwise) and add a short note to an item when it helps.',
+      'Reply with ONLY one JSON code block in this shape, and nothing else:',
+      '```json', REPLY_SHAPE.replace('<packet id>', id), '```',
+      '',
+      'SOURCES', '',
+      ...blocks
+    ].join('\n');
+    return { id, text, manifest, stats: { sources: manifest.sources.length, paragraphs: paragraphsIn, chars, tokens: Math.round(text.length / 4) } };
+  }
+  // Accepts the raw reply, with or without a ```json fence or extra chatter around it.
+  function parseReply(text) {
+    text = String(text || '');
+    const fenced = [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)].map(m => m[1]);
+    const candidates = [...fenced];
+    const start = text.indexOf('{'), end = text.lastIndexOf('}');
+    if (start >= 0 && end > start) candidates.push(text.slice(start, end + 1));
+    for (const c of candidates) { try { const v = JSON.parse(c.trim()); if (v && typeof v === 'object' && Array.isArray(v.sections)) return v; } catch { } }
+    throw Error('No Board found in that reply. Paste the whole reply, including the JSON block.');
+  }
+  function fromReply(reply, manifest, sources) {
+    if (reply.packet && manifest && reply.packet !== manifest.id) throw Error('This reply is for packet ' + reply.packet + ', not ' + manifest.id + '. Paste the reply to the latest packet, or prepare a new one.');
+    const byKey = new Map(), missing = [];
+    for (const m of manifest.sources) {
+      const s = sources.find(x => x.id === m.id && hashText(x.text) === m.hash) || sources.find(x => x.label === m.label && hashText(x.text) === m.hash);
+      if (s) byKey.set(m.key, s); else missing.push(m.label);
+    }
+    const out = [], seen = new Set(), unknown = [];
+    for (const sec of reply.sections) {
+      const items = [];
+      for (const it of Array.isArray(sec?.items) ? sec.items : []) {
+        const ref = String(typeof it === 'string' ? it : it?.ref || '').replace(/^\[|\]$/g, '').trim(), m = /^(S\d+)-(\d+)$/.exec(ref);
+        const s = m && byKey.get(m[1]), p = s && paragraphs(s.text).find(x => x.paragraph === Number(m[2]));
+        if (!p) { unknown.push(ref || '?'); continue; }
+        if (seen.has(ref)) continue; seen.add(ref);
+        const note = typeof it === 'object' && it.note ? String(it.note).slice(0, 300) : '';
+        const matches = manifest.filter ? F.find(s.text.slice(p.start, p.end), manifest.filter, manifest.filterOptions || {}).map(x => ({ start: x.start + p.start, end: x.end + p.start, match: x.match })) : [];
+        items.push({ ...F.item(s, { ...p, matches }), ...(note ? { note } : {}) });
+      }
+      if (items.length) out.push({ label: String(sec.heading || 'Passages').slice(0, 120), note: sec.note ? String(sec.note).slice(0, 300) : '', items });
+    }
+    if (!out.length) throw Error(missing.length ? 'The sources for this packet are not available: ' + missing.join(', ') + '. Re-attach the same documents.' : 'The reply has no passages the app recognises.');
+    return { proposal: { title: String(reply.title || 'Assistant board').slice(0, 100), summary: String(reply.summary || '').slice(0, 600), sections: out, count: seen.size }, unknown, missing };
+  }
+
+  const api = { PROVIDERS, SYSTEM, TOOLS, MAX_TURNS, REPLY_SHAPE, paragraphs, packet, parseReply, fromReply, hashText, createTools, board, adapters, conversation, codexSources, documentSources };
   if (typeof module !== 'undefined') module.exports = api; else root.ArcanumAssistant = api;
 })(globalThis);

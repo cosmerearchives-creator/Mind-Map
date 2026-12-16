@@ -33,4 +33,15 @@ for(const provider of ['claude','openai']){const m=mock(provider),steps=[];const
 const bad=A.conversation({provider:'claude',key:'k',model:'claude-opus-5-5',getSources:sources,fetch:async()=>({ok:false,status:401,json:async()=>({error:{message:'invalid x-api-key'}})})});await assert.rejects(bad.ask('x'),/invalid x-api-key/);
 const refused=A.conversation({provider:'claude',key:'k',model:'claude-opus-5-5',getSources:sources,fetch:async()=>({ok:true,status:200,json:async()=>({content:[],stop_reason:'refusal',stop_details:{explanation:'Policy.'}})})});await assert.rejects(refused.ask('x'),/declined.*Policy/);
 assert.throws(()=>A.conversation({provider:'claude',key:'',model:'m',getSources:sources}),/API key/);
-console.log('PASS: assistant tools (list/search/read/propose with ref validation), cited board, Claude and ChatGPT tool loops, headers, errors and refusals.')})().catch(e=>{console.error(e);process.exit(1)});
+// Plan mode: packet out, reply back, without any API.
+{const pk=A.packet(sources(),'scenes where Kaladin is angry',{filter:'Kaladin',id:'AA-TEST'});
+assert.equal(pk.stats.paragraphs,3);assert.match(pk.text,/Packet: AA-TEST/);assert.match(pk.text,/\[S1-2\] Kaladin clenched his fists, furious at Amaram\./);assert.ok(!/Syl laughed/.test(pk.text),'filter leaves out other paragraphs');assert.ok(!/Hoid/.test(pk.text));
+const reply='Here you go!\n```json\n{"packet":"AA-TEST","title":"Angry Kaladin","summary":"Temper.","sections":[{"heading":"One","items":[{"ref":"S1-2","note":"Furious"},{"ref":"S9-9"}]},{"heading":"Two","items":["[S2-1]"]}]}\n```\nHope that helps.';
+const r=A.fromReply(A.parseReply(reply),pk.manifest,sources());assert.equal(r.proposal.count,2);assert.deepEqual(r.unknown,['S9-9']);
+const b=A.board(r.proposal,'your Claude or ChatGPT app','scenes where Kaladin is angry',{uid});const cited=b.cards.filter(c=>c.citation);assert.equal(cited.length,2);assert.match(cited[0].body,/<b>Kaladin<\/b> clenched/);assert.equal(resolve(boards,cited[1].citation)[0].id,books[0].chapters[1].id);
+assert.throws(()=>A.fromReply({packet:'AA-OTHER',sections:[]},pk.manifest,sources()),/not AA-TEST/);
+assert.throws(()=>A.parseReply('I could not find anything.'),/No Board found/);
+const doc=A.packet(sources(),'Hoid',{id:'AA-D'});assert.match(doc.text,/\[S3-1\] Hoid visited\./);
+assert.throws(()=>A.fromReply(A.parseReply('{"sections":[{"heading":"H","items":[{"ref":"S3-1"}]}]}'),doc.manifest,[...A.codexSources(books,C)]),/Re-attach/);
+}
+console.log('PASS: assistant tools (list/search/read/propose with ref validation), cited board, Claude and ChatGPT tool loops, headers, errors and refusals, plan-mode packet and reply import.')})().catch(e=>{console.error(e);process.exit(1)});

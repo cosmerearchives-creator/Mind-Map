@@ -1,13 +1,17 @@
-/* Board assistant panel. Bring your own Claude or ChatGPT key; the assistant reads your Codex books and attached
-   documents through local tools and proposes a Board that you review before anything is created. */
+/* Board assistant panel. Two ways to run it:
+   - Your Claude or ChatGPT app (no API key): copy or save a request packet, paste it into the chat app you already pay
+     for, then paste the reply back. Uses your subscription, not API credits.
+   - An API key: the assistant runs inside the app and searches your sources itself (billed by the provider).
+   Either way the result is a proposed Board you review before anything is created. */
 window.installAssistant = function (app) {
   'use strict';
   const A = ArcanumAssistant, L = SilverlightCodexLibrary, C = SilverlightCodex, esc = app.esc;
   const read = b => SilverlightAssets.inspectBoard(b);
-  const PREFS = 'arcanum-assistant', KEYS = 'arcanum-assistant-keys';
+  const PREFS = 'arcanum-assistant', KEYS = 'arcanum-assistant-keys', PACKET = 'arcanum-assistant-packet';
   const load = name => { try { return JSON.parse(localStorage.getItem(name) || '{}') || {}; } catch { return {}; } };
   const prefs = load(PREFS), sessionKeys = {};
   let documents = [], conv = null, convSig = '', log = [], lastRequest = '', controller = null, selected = null;
+  let plan = { packet: null, manifest: load(PACKET).id ? load(PACKET) : null, proposal: null, message: '' };
 
   function books() {
     const boards = app.state().boards;
@@ -17,11 +21,13 @@ window.installAssistant = function (app) {
       return { id: book.id, title: book.title, author: data.codexBook?.book?.author || '', chapters };
     });
   }
-  function sources() {
-    return [...A.codexSources(books(), C), ...documents.flatMap((d, i) => A.documentSources(d.name, d.text, C, i + 1))];
-  }
+  const docSources = () => documents.flatMap((d, i) => A.documentSources(d.name, d.text, C, i + 1));
+  const sources = () => [...A.codexSources(books(), C), ...docSources()];
   const keyFor = p => sessionKeys[p] || load(KEYS)[p] || '';
-  function savePrefs() { localStorage.setItem(PREFS, JSON.stringify(prefs)); }
+  const savePrefs = () => localStorage.setItem(PREFS, JSON.stringify(prefs));
+  const mode = () => prefs.mode === 'api' ? 'api' : 'plan';
+  const currentProposal = () => mode() === 'plan' ? plan.proposal : conv?.proposal() || null;
+  const $ = s => document.querySelector(s);
 
   function stepText(s) {
     if (s.kind === 'tool' && s.name === 'search_text') return 'Searching for ' + (s.input?.query || '') + '…';
@@ -33,13 +39,13 @@ window.installAssistant = function (app) {
     return '';
   }
   function renderLog() {
-    const host = document.querySelector('#assistantLog'); if (!host) return;
+    const host = $('#assistantLog'); if (!host) return;
     const style = { user: 'font-weight:600', assistant: '', step: 'color:#6b6577;font-size:13px', error: 'color:#a33' };
     host.innerHTML = log.map(m => '<div class="assistantMsg assistant-' + m.role + '" style="' + (style[m.role] || '') + '">' + (m.role === 'step' ? '<em>' + esc(m.text) + '</em>' : esc(m.text).replace(/\n/g, '<br>')) + '</div>').join('');
     host.scrollTop = host.scrollHeight;
   }
   function renderProposal() {
-    const host = document.querySelector('#assistantProposal'), p = conv?.proposal();
+    const host = $('#assistantProposal'), p = currentProposal();
     if (!host) return;
     if (!p) { host.hidden = true; host.innerHTML = ''; return; }
     if (!selected || selected.proposal !== p) selected = { proposal: p, keep: new Set(p.sections.flatMap((s, i) => s.items.map((_, j) => i + ':' + j))) };
@@ -51,31 +57,64 @@ window.installAssistant = function (app) {
     host.querySelectorAll('[data-assistant-item]').forEach(box => box.onchange = () => { box.checked ? selected.keep.add(box.dataset.assistantItem) : selected.keep.delete(box.dataset.assistantItem); });
   }
   function syncButtons(busy) {
-    const send = document.querySelector('#assistantSend'), stop = document.querySelector('#assistantStop'), create = document.querySelector('#assistantCreate');
-    if (send) send.disabled = busy; if (stop) stop.hidden = !busy; if (create) create.disabled = busy || !conv?.proposal();
+    if ($('#assistantSend')) $('#assistantSend').disabled = busy;
+    if ($('#assistantStop')) $('#assistantStop').hidden = !busy;
+    if ($('#assistantCreate')) $('#assistantCreate').disabled = busy || !currentProposal();
   }
   function modelOptions(provider) {
     const chosen = prefs.models?.[provider] || A.PROVIDERS[provider].models[0][0];
     return A.PROVIDERS[provider].models.map(([id, label]) => '<option value="' + esc(id) + '"' + (id === chosen ? ' selected' : '') + '>' + esc(label) + '</option>').join('');
   }
+  function planScopes() {
+    return [{ id: 'all', title: 'All Codex books and attached documents' }, ...books().map(b => ({ id: b.id, title: 'Codex · ' + b.title })), { id: 'docs', title: 'Attached documents only' }];
+  }
+  function planSources(scope) {
+    if (scope === 'docs') return docSources();
+    if (scope === 'all') return sources();
+    return A.codexSources(books().filter(b => b.id === scope), C);
+  }
+  function setPlanStatus(text, error = false) { const el = $('#planStatus'); if (el) { el.textContent = text; el.style.color = error ? '#a33' : ''; } }
 
   function open() {
     const provider = prefs.provider in A.PROVIDERS ? prefs.provider : 'claude';
+    const radio = (value, label, sub) => '<label style="display:flex;gap:8px;align-items:flex-start;margin:4px 0"><input type="radio" name="assistantMode" value="' + value + '"' + (mode() === value ? ' checked' : '') + '><span><strong>' + label + '</strong><br><small>' + sub + '</small></span></label>';
     app.modal('Board assistant',
-      '<div class="assistantPanel"><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
+      '<div class="assistantPanel">' +
+      '<fieldset style="border:0;padding:0;margin:0 0 8px">' +
+      radio('plan', 'Use my Claude or ChatGPT app', 'No API key. Uses the plan you already pay for: copy a request into the chat, then paste the reply back here.') +
+      radio('api', 'Use an API key', 'The assistant works inside this app. Billed by Anthropic or OpenAI as API credits, separate from Pro or Plus plans.') +
+      '</fieldset>' +
+      '<label>Attach documents (.txt, .md)<input class="field" id="assistantFiles" type="file" multiple accept=".txt,.md,.markdown,text/plain,text/markdown"></label><p class="pdfStat" id="assistantSources"></p>' +
+      '<div id="assistantPlan"' + (mode() === 'plan' ? '' : ' hidden') + '>' +
+      '<label>What should the Board show?<textarea class="field" id="planRequest" rows="3" placeholder="Every scene where Kaladin is angry, grouped by chapter."></textarea></label>' +
+      '<label>Search in<select class="field" id="planScope">' + planScopes().map(s => '<option value="' + esc(s.id) + '">' + esc(s.title) + '</option>').join('') + '</select></label>' +
+      '<label>Only paragraphs that mention (recommended for whole books)<input class="field" id="planFilter" placeholder="Kaladin, Kal" autocomplete="off"></label>' +
+      '<label style="display:block;margin:4px 0 8px"><input type="checkbox" id="planWhole" checked> Whole words only</label>' +
+      '<p><button class="outline" id="planPrepare">1. Prepare request</button></p><p class="pdfStat" id="planStatus" role="status"></p>' +
+      '<p id="planOut" hidden><button class="outline" id="planCopy">2. Copy request</button> <button class="outline" id="planSave">or save as file</button></p>' +
+      '<p class="pdfStat">Paste it into a new chat in the Claude or ChatGPT app (or attach the saved file) and send. Then copy the whole reply.</p>' +
+      '<label>3. Paste the reply<textarea class="field" id="planReply" rows="4" placeholder="Paste the reply, including the JSON block"></textarea></label>' +
+      '<p><button class="outline" id="planRead">4. Read reply</button></p>' +
+      '</div>' +
+      '<div id="assistantApi"' + (mode() === 'api' ? '' : ' hidden') + '><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
       '<label>Assistant<select class="field" id="assistantProvider">' + Object.entries(A.PROVIDERS).map(([id, p]) => '<option value="' + id + '"' + (id === provider ? ' selected' : '') + '>' + esc(p.label) + '</option>').join('') + '</select></label>' +
       '<label>Model<select class="field" id="assistantModel">' + modelOptions(provider) + '</select></label></div>' +
       '<label>API key <a id="assistantKeyLink" target="_blank" rel="noopener noreferrer" href="' + esc(A.PROVIDERS[provider].keyUrl) + '">Get a key</a><input class="field" id="assistantKey" type="password" autocomplete="off" placeholder="' + esc(A.PROVIDERS[provider].keyHint) + '" value="' + esc(keyFor(provider)) + '"></label>' +
       '<label style="display:block;margin:4px 0 10px"><input type="checkbox" id="assistantRemember"' + (load(KEYS)[provider] ? ' checked' : '') + '> Remember this key on this device (never synced or backed up)</label>' +
-      '<label>Attach documents (.txt, .md)<input class="field" id="assistantFiles" type="file" multiple accept=".txt,.md,.markdown,text/plain,text/markdown"></label><p class="pdfStat" id="assistantSources"></p>' +
       '<div id="assistantLog" class="assistantLog" style="max-height:30vh;overflow:auto;display:grid;gap:6px;margin:8px 0"></div>' +
       '<label>What should the Board show?<textarea class="field" id="assistantPrompt" rows="3" placeholder="Make a board of every scene where Kaladin is angry in The Way of Kings, grouped by chapter."></textarea></label>' +
-      '<div class="pdfNotice">Your request and the passages the assistant reads are sent to the provider you choose, using your key and billed to your account. Your workspace is never uploaded as a whole and nothing changes until you approve.</div>' +
+      '</div>' +
+      '<div class="pdfNotice" id="assistantNotice"></div>' +
       '<div id="assistantProposal" hidden></div></div>',
-      '<button class="outline" id="assistantClose">Close</button><button class="outline" id="assistantNew">New chat</button><button class="outline" id="assistantStop" hidden>Stop</button><button class="outline" id="assistantSend">Send</button><button class="primary" id="assistantCreate" disabled>Create board</button>');
-    const $ = s => document.querySelector(s);
-    const describeSources = () => { const b = books(); $('#assistantSources').textContent = 'The assistant can search ' + b.length + ' Codex book' + (b.length === 1 ? '' : 's') + (documents.length ? ' and ' + documents.map(d => d.name).join(', ') : '') + '.'; };
-    describeSources(); renderLog(); renderProposal(); syncButtons(false);
+      '<button class="outline" id="assistantClose">Close</button><button class="outline" id="assistantNew">Start over</button><button class="outline" id="assistantStop" hidden>Stop</button><button class="outline" id="assistantSend"' + (mode() === 'api' ? '' : ' hidden') + '>Send</button><button class="primary" id="assistantCreate" disabled>Create board</button>');
+    const describeSources = () => { const b = books(); $('#assistantSources').textContent = 'Available: ' + b.length + ' Codex book' + (b.length === 1 ? '' : 's') + (documents.length ? ' and ' + documents.map(d => d.name).join(', ') : '') + '.'; };
+    const notice = () => { $('#assistantNotice').textContent = mode() === 'plan' ? 'You choose what to paste into your chat app. Nothing changes in your workspace until you approve the Board.' : 'Your request and the passages the assistant reads are sent to the provider you choose, using your key and billed to your account. Your workspace is never uploaded as a whole and nothing changes until you approve.'; };
+    describeSources(); notice(); renderLog(); renderProposal(); syncButtons(false);
+    if (plan.message) setPlanStatus(plan.message);
+    if (plan.packet) $('#planOut').hidden = false;
+    document.querySelectorAll('input[name=assistantMode]').forEach(r => r.onchange = () => {
+      prefs.mode = r.value; savePrefs(); $('#assistantPlan').hidden = mode() !== 'plan'; $('#assistantApi').hidden = mode() !== 'api'; $('#assistantSend').hidden = mode() !== 'api'; notice(); renderProposal(); syncButtons(false);
+    });
     $('#assistantProvider').onchange = () => {
       const p = $('#assistantProvider').value; prefs.provider = p; savePrefs();
       $('#assistantModel').innerHTML = modelOptions(p); $('#assistantKey').value = keyFor(p); $('#assistantKey').placeholder = A.PROVIDERS[p].keyHint;
@@ -88,21 +127,81 @@ window.installAssistant = function (app) {
         documents = documents.filter(d => d.name !== file.name).concat({ name: file.name, text: await file.text() });
       }
       describeSources();
+      const scope = $('#planScope'), value = scope.value;
+      scope.innerHTML = planScopes().map(s => '<option value="' + esc(s.id) + '">' + esc(s.title) + '</option>').join(''); scope.value = value;
     };
     $('#assistantClose').onclick = () => { controller?.abort(); app.close(); };
-    $('#assistantNew').onclick = () => { controller?.abort(); conv = null; convSig = ''; log = []; selected = null; renderLog(); renderProposal(); syncButtons(false); };
+    $('#assistantNew').onclick = () => {
+      controller?.abort(); selected = null;
+      if (mode() === 'api') { conv = null; convSig = ''; log = []; renderLog(); }
+      else { plan = { packet: null, manifest: null, proposal: null, message: '' }; localStorage.removeItem(PACKET); $('#planOut').hidden = true; $('#planReply').value = ''; setPlanStatus(''); }
+      renderProposal(); syncButtons(false);
+    };
     $('#assistantStop').onclick = () => controller?.abort();
     $('#assistantSend').onclick = send;
     $('#assistantPrompt').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } };
     $('#assistantCreate').onclick = create;
-    $('#assistantPrompt').focus();
+    $('#planPrepare').onclick = prepare;
+    $('#planCopy').onclick = copy;
+    $('#planSave').onclick = save;
+    $('#planRead').onclick = readReply;
+    (mode() === 'plan' ? $('#planRequest') : $('#assistantPrompt')).focus();
+  }
+
+  function prepare() {
+    try {
+      const pk = A.packet(planSources($('#planScope').value), $('#planRequest').value, { filter: $('#planFilter').value, whole: $('#planWhole').checked });
+      plan = { packet: pk, manifest: pk.manifest, proposal: null, message: '' }; selected = null;
+      localStorage.setItem(PACKET, JSON.stringify(pk.manifest));
+      const words = Math.round(pk.stats.chars / 5.7), long = pk.stats.tokens > 150000;
+      plan.message = 'Request ' + pk.id + ' is ready: ' + pk.stats.paragraphs.toLocaleString() + ' paragraph' + (pk.stats.paragraphs === 1 ? '' : 's') + ', about ' + words.toLocaleString() + ' words.' +
+        (long ? ' That may be too long for one chat. Add words to "Only paragraphs that mention" or search one book.' : '');
+      setPlanStatus(plan.message, long);
+      $('#planOut').hidden = false; renderProposal(); syncButtons(false);
+    } catch (e) { setPlanStatus(e.message, true); }
+  }
+  async function copy() {
+    if (!plan.packet) return;
+    const text = plan.packet.text;
+    try {
+      if (window.SilverlightClipboard && app.clipboard) {
+        if (new TextEncoder().encode(text).length > 500 * 1024) throw Error('This request is too long for the phone clipboard. Use "save as file" and attach the file in the chat app.');
+        await app.clipboard('write', null, null, text);
+      } else if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+      else throw Error('Clipboard access is unavailable. Use "save as file" instead.');
+      setPlanStatus('Copied. Paste it into a new chat in the Claude or ChatGPT app and send.');
+    } catch (e) { setPlanStatus(e.message, true); }
+  }
+  async function save() {
+    if (!plan.packet) return;
+    const name = 'Archives board request ' + plan.packet.id + '.txt', bytes = new TextEncoder().encode(plan.packet.text);
+    try {
+      if (window.ArcanumBackup || window.chrome?.webview) {
+        const sink = await ArcanumBackupFiles.open({ name, mime: 'text/plain' });
+        try { await sink.write(bytes); await sink.commit(await ArcanumPackage.hash(bytes)); } catch (e) { await sink.abort().catch(() => { }); throw e; }
+      } else {
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'text/plain' })), link = document.createElement('a');
+        link.href = url; link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+      }
+      setPlanStatus('Saved ' + name + '. Attach it in a new chat in the Claude or ChatGPT app and send.');
+    } catch (e) { setPlanStatus('The file was not saved: ' + e.message, true); }
+  }
+  function readReply() {
+    try {
+      const manifest = plan.manifest || (load(PACKET).id ? load(PACKET) : null);
+      if (!manifest) throw Error('Prepare a request first, then paste the reply to it.');
+      const r = A.fromReply(A.parseReply($('#planReply').value), manifest, sources());
+      plan.proposal = r.proposal; plan.manifest = manifest; lastRequest = manifest.request; selected = null;
+      setPlanStatus('Found ' + r.proposal.count + ' passage' + (r.proposal.count === 1 ? '' : 's') + '.' + (r.unknown.length ? ' Skipped ' + r.unknown.length + ' ref' + (r.unknown.length === 1 ? '' : 's') + ' that were not in the request.' : '') + (r.missing.length ? ' Missing sources: ' + r.missing.join(', ') + '.' : ''));
+      renderProposal(); syncButtons(false);
+    } catch (e) { setPlanStatus(e.message, true); }
   }
 
   async function send() {
-    const $ = s => document.querySelector(s), text = $('#assistantPrompt').value.trim();
+    const text = $('#assistantPrompt').value.trim();
     if (!text) return;
     const provider = $('#assistantProvider').value, model = $('#assistantModel').value, key = $('#assistantKey').value.trim();
-    if (!key) { log.push({ role: 'error', text: 'Enter your ' + A.PROVIDERS[provider].label + ' API key first.' }); renderLog(); return; }
+    if (!key) { log.push({ role: 'error', text: 'Enter your ' + A.PROVIDERS[provider].label + ' API key first, or choose "Use my Claude or ChatGPT app".' }); renderLog(); return; }
     sessionKeys[provider] = key;
     const stored = load(KEYS); if ($('#assistantRemember').checked) stored[provider] = key; else delete stored[provider]; localStorage.setItem(KEYS, JSON.stringify(stored));
     const sig = provider + '|' + model + '|' + key;
@@ -121,12 +220,13 @@ window.installAssistant = function (app) {
   }
 
   function create() {
-    const p = conv?.proposal(); if (!p) return;
+    const p = currentProposal(); if (!p) return;
     const sections = p.sections.map((s, i) => ({ ...s, items: s.items.filter((_, j) => selected?.keep.has(i + ':' + j)) })).filter(s => s.items.length);
     const count = sections.reduce((n, s) => n + s.items.length, 0);
     if (!count) { alert('Select at least one passage.'); return; }
-    const board = A.board({ ...p, sections, count }, conv.provider, lastRequest);
+    const board = A.board({ ...p, sections, count }, mode() === 'plan' ? 'your Claude or ChatGPT app' : conv.provider, lastRequest);
     app.mutate(() => app.state().boards.push(board));
+    if (mode() === 'plan') { plan.proposal = null; selected = null; }
     app.close(); app.navigate(board.id);
   }
 
