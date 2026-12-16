@@ -5,7 +5,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>Silverlight</AssemblyName>
+    <AssemblyName>Archives-of-Arcanum</AssemblyName>
     <RootNamespace>Silverlight.Windows</RootNamespace>
     <ApplicationTitle>Archives of Arcanum</ApplicationTitle>
     <Product>Archives of Arcanum</Product>
