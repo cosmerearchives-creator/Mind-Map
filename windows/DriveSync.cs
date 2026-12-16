@@ -31,6 +31,7 @@ internal sealed class DriveSync : IDisposable
     private string? token;
     private DateTime expires;
     private bool busy;
+    private string? accountId, accountToken;
     private string DataFolder => dataFolder;
     private string RefreshFile => Path.Combine(DataFolder, "google-drive-session.bin");
 
@@ -57,10 +58,14 @@ internal sealed class DriveSync : IDisposable
                     await AuthorizeAsync(owner);
                 }
             }
-            using var accountDocument = JsonDocument.Parse(await SendAsync(HttpMethod.Get, "https://www.googleapis.com/drive/v3/about?fields=user(permissionId)"));
-            string accountId = accountDocument.RootElement.GetProperty("user").GetProperty("permissionId").GetString() ?? throw new InvalidOperationException("Google account could not be identified.");
+            // The account cannot change without a new access token, so identify it once per token instead of before every request.
+            if (op == "connect" || accountToken != token || accountId is null) {
+                using var accountDocument = JsonDocument.Parse(await SendAsync(HttpMethod.Get, "https://www.googleapis.com/drive/v3/about?fields=user(permissionId)"));
+                accountId = accountDocument.RootElement.GetProperty("user").GetProperty("permissionId").GetString() ?? throw new InvalidOperationException("Google account could not be identified.");
+                accountToken = token;
+            }
             if (request.TryGetProperty("expectedAccount", out var expectedAccount) && expectedAccount.GetString() != accountId) throw new InvalidOperationException("Google account changed. Reconnect the original account before syncing.");
-            if (op is "connect" or "session") return new { platform = "Windows", connected = true, accountId, features = new[] { "fast-transfer-v3", "parallel-parts-v1", "drive-changes-v1" } };
+            if (op is "connect" or "session") return new { platform = "Windows", connected = true, accountId, features = new[] { "fast-transfer-v3", "parallel-parts-v1", "parallel-parts-v2", "drive-changes-v1" } };
             if (op == "changes") {
                 string dataset = request.GetProperty("dataset").GetString() ?? "";
                 if (!System.Text.RegularExpressions.Regex.IsMatch(dataset, @"\A[A-Za-z0-9_-]{1,300}\z")) throw new InvalidOperationException("Invalid sync workspace ID.");
@@ -95,14 +100,14 @@ internal sealed class DriveSync : IDisposable
                         query += " and createdTime >= '" + after + "'";
                     }
                 }
-                var result = JsonNode.Parse(await SendAsync(HttpMethod.Get, Api + "?spaces=appDataFolder&pageSize=100&fields=" + Uri.EscapeDataString("files(id,name,createdTime,appProperties),nextPageToken") + "&q=" + Uri.EscapeDataString(query) + (page.Length == 0 ? "" : "&pageToken=" + Uri.EscapeDataString(page))))!.AsObject();
+                var result = JsonNode.Parse(await SendAsync(HttpMethod.Get, Api + "?spaces=appDataFolder&pageSize=1000&fields=" + Uri.EscapeDataString("files(id,name,createdTime,appProperties),nextPageToken") + "&q=" + Uri.EscapeDataString(query) + (page.Length == 0 ? "" : "&pageToken=" + Uri.EscapeDataString(page))))!.AsObject();
                 result["files"] ??= new JsonArray();
                 foreach (var file in result["files"]!.AsArray()) listed.Add(file!["id"]!.GetValue<string>());
                 return result;
             }
             if (op == "batch") {
                 var items = request.GetProperty("requests").EnumerateArray().Select(x => x.Clone()).ToArray();
-                if (items.Length < 1 || items.Length > 3) throw new InvalidOperationException("A transfer batch permits one to three parts.");
+                if (items.Length < 1 || items.Length > 8) throw new InvalidOperationException("A transfer batch permits one to eight parts.");
                 var results = await Task.WhenAll(items.Select(async item => {
                     try {
                         object result;
@@ -178,6 +183,17 @@ internal sealed class DriveSync : IDisposable
             return uploaded;
     }
 
+    private static async Task<string> ErrorReasonAsync(HttpResponseMessage response, CancellationToken token)
+    {
+        try {
+            string text = await response.Content.ReadAsStringAsync(token);
+            if (text.Length > 65536) return "";
+            using var document = JsonDocument.Parse(text);
+            if (document.RootElement.TryGetProperty("error", out var error) && error.TryGetProperty("errors", out var errors) && errors.ValueKind == JsonValueKind.Array && errors.GetArrayLength() > 0 && errors[0].TryGetProperty("reason", out var reason)) return reason.GetString() ?? "";
+        } catch (Exception ex) when (ex is JsonException or HttpRequestException or IOException or InvalidOperationException) { }
+        return "";
+    }
+
     private async Task<string> SendAsync(HttpMethod method, string url, HttpContent? body = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -186,8 +202,13 @@ internal sealed class DriveSync : IDisposable
         message.Headers.Authorization = new("Bearer", token);
         using var response = await http.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
         if (response.StatusCode == HttpStatusCode.Unauthorized) { token = null; throw new InvalidOperationException("Google session expired. Connect Google and retry."); }
-        if (response.StatusCode == HttpStatusCode.Forbidden) throw new InvalidOperationException("Google Drive access was refused. Check Drive API, consent test users, scope and available storage.");
-        if (!response.IsSuccessStatusCode) throw new InvalidOperationException("Google Drive returned HTTP " + (int)response.StatusCode + ". Local BOARDS are unchanged. Check cloud copies before retrying an upload.");
+        if (!response.IsSuccessStatusCode) {
+            string reason = await ErrorReasonAsync(response, deadline.Token);
+            if (reason is "storageQuotaExceeded" or "quotaExceeded") throw new InvalidOperationException("Google Drive storage is full. Free up space in Google Drive, then sync again. Local BOARDS are unchanged.");
+            if ((int)response.StatusCode == 429 || reason is "rateLimitExceeded" or "userRateLimitExceeded") throw new InvalidOperationException("Google Drive asked the app to slow down (HTTP " + (int)response.StatusCode + "). Sync will retry automatically.");
+            if (response.StatusCode == HttpStatusCode.Forbidden) throw new InvalidOperationException("Google Drive access was refused. Check Drive API, consent test users, scope and available storage.");
+            throw new InvalidOperationException("Google Drive returned HTTP " + (int)response.StatusCode + ". Local BOARDS are unchanged. Check cloud copies before retrying an upload.");
+        }
         if (response.Content.Headers.ContentLength > Limit) throw new InvalidOperationException("Cloud snapshot exceeds the transfer limit.");
         using var output = new MemoryStream();
         using var input = await response.Content.ReadAsStreamAsync(deadline.Token);
