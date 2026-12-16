@@ -1,0 +1,22 @@
+const {chromium}=require('playwright'),assert=require('node:assert/strict');
+(async()=>{const server=await require('./serve-assets.cjs')(),browser=await chromium.launch({headless:true,channel:'msedge'});try{
+const page=await browser.newPage({viewport:{width:1500,height:1000}}),errors=[],requests=[];page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(!/^(blob|data):/.test(r.url())&&new URL(r.url()).origin!==new URL(server.url).origin)requests.push(r.url())});await page.goto(server.url);await page.waitForFunction(()=>SilverlightAssetStore.stats.writes>0);
+// Import a small Codex book.
+await page.locator('#importCodex').click();await page.locator('#codexFile').setInputFiles({name:'Words.txt',mimeType:'text/plain',buffer:Buffer.from('Chapter 1\nHoid played the flute. This is Wit.\n\nNo one here.\n\nChapter 2\nThe Hoids gathered. Hoid laughed.')});await page.locator('#codexMeta-title').fill('Words');await page.locator('#codexMeta-author').fill('Writer');await page.locator('#codexImportConfirm').click();await page.locator('#codexMetadata').waitFor();
+await page.evaluate(()=>{document.querySelector('#home')?.click()});await page.waitForFunction(()=>document.querySelector('.libraryHead'));
+// Home → Find to Board over the Codex book, with aliases.
+await page.locator('#findBoard').click();await page.locator('#findBoardQuery').fill('Hoid, Wit');await page.locator('#findBoardScope').selectOption({label:'Codex · Words'});await page.locator('#findBoardCount').click();
+await page.waitForFunction(()=>/2 passages with 3 mentions in 2 sections/.test(document.querySelector('#findBoardStatus').textContent));assert.equal(await page.locator('#findBoardPreview .pdfPage').count(),2);
+await page.locator('#findBoardCreate').click();await page.waitForFunction(()=>!document.querySelector('#findBoardForm'));
+await page.locator('[data-card]').first().waitFor();assert.equal(await page.locator('[data-card]').count(),5);assert.equal(await page.locator('.goToSource').count(),2);
+const text=await page.locator('#canvas').innerText();assert.match(text,/Mentions of Hoid, Wit/);assert.match(text,/Writer\. Words\. Chapter 1\. paragraph 1/);
+await page.locator('.goToSource').first().waitFor();await page.locator('.goToSource').first().click();await page.locator('.codexSearchMatch').waitFor();assert.equal(await page.locator('.codexSearchMatch').first().innerText(),'Hoid');
+// Codex search → Make board from all matches.
+await page.getByRole('button',{name:'Search chapter text',exact:true}).click();await page.locator('#codexSearchQuery').fill('Hoid*');await page.locator('#codexSearchBoard').click();
+assert.equal(await page.locator('#findBoardQuery').inputValue(),'Hoid*');assert.equal(await page.locator('#findBoardWhole').isChecked(),false);await page.locator('#findBoardTitle').fill('Hoid everywhere');await page.locator('#findBoardCreate').click();await page.waitForFunction(()=>/Hoid everywhere/.test(document.querySelector('#canvas')?.innerText||''));assert.equal(await page.locator('.goToSource').count(),1,'current chapter scope');
+// Pasted text needs no Codex and survives a reload.
+await page.evaluate(()=>document.querySelector('#home')?.click());await page.locator('#findBoard').click();await page.locator('#findBoardScope').selectOption({label:'Text I paste here'});await page.locator('#findBoardPaste').fill('Vin ran.\n\nElend <b>waited</b> for Vin.');await page.locator('#findBoardQuery').fill('Vin');await page.locator('#findBoardCreate').click();
+await page.waitForFunction(()=>/Mentions of Vin/.test(document.querySelector('#canvas')?.innerText||''));assert.equal(await page.locator('[data-card]').count(),4);await page.waitForTimeout(1500);await page.reload();await page.waitForFunction(()=>document.querySelector('.libraryHead')||document.querySelector('#canvas'));await page.evaluate(()=>document.querySelector('#home')?.click());
+await page.locator('.boardTile').filter({hasText:'Mentions of Vin'}).click();await page.locator('[data-card]').first().waitFor();const vin=await page.locator('#canvas').innerText();assert.match(vin,/Elend <b>waited<\/b> for Vin/);assert.equal(await page.locator('[data-card] b',{hasText:'Vin'}).count(),2);
+assert.deepEqual(requests,[]);assert.deepEqual(errors,[]);
+console.log('PASS: Find to Board from Home and Codex search, cited Go to source, pasted text, reload persistence, no network.')}finally{await browser.close();server.close()}})().catch(e=>{console.error(e);process.exit(1)});
