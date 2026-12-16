@@ -8,6 +8,8 @@ Download sync diagnostics writes a JSON file through the normal browser/WebView 
 
 If sync stays slow, download the report while the operation is active. The report identifies the last reached boundary; a quiet stage may still be working. Main-thread blocking can also delay the displayed timer. It is not a guaranteed network-byte monitor or an automatic stall repair. Old diagnostic events can age out of the bounded log.
 
+The report's `lastRun` summarizes the whole latest run, which the 256-event list may not cover: time per stage, active time, wall-clock time, and `suspendedMs`, the difference. A large `suspendedMs` means the app was in the background or the device slept during the run. `background.storedJobs` counts sync jobs on workspaces with stored images that ran in the Worker; `lazyJobs` counts those that ran on the UI thread, and `storedFallbacks` counts Worker attempts that fell back to it.
+
 Tests: sync-diagnostics.cjs covers stage timing, stalls, advancement, retries, privacy, bounded persistence and failure isolation. sync-diagnostics-ui.cjs covers distinct images, delayed multipart upload, reopening the monitor, simulated quiet time, diagnostic download privacy, and incoming/outgoing sync with the monitor open. Existing live-sync, offline/conflict/rollback, manual restore, large-workspace and transfer suites remain release gates.
 
 Release policy: publish regular releases after validation. Do not publish previews unless explicitly requested by the owner.
