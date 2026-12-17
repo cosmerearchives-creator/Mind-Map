@@ -73,7 +73,7 @@ async function join(meta,w,remote){
  const next=await capture(meta,w),projected=projection(remote,w),boards=new Map(projected.workspace.boards.map(b=>[b.id,b]));
  // Identical local Boards adopt existing clocks rather than inventing an edit.
  const identical=new Set(w.boards.filter(b=>boards.has(b.id)&&same(b,boards.get(b.id))).map(b=>b.id));
- next.records=merge(remote,next.records.filter(r=>!identical.has(r.id)));
+ const own=next.records.filter(r=>!identical.has(r.id));next.records=merge(remote,own);if(!own.length)next.cloudOnly=true;
  const adopted=await observed({...next,seen:[]},projected.workspace);
  next.seen=next.seen.map(s=>identical.has(s.id)?adopted.seen.find(x=>x.id===s.id)||s:s);
  for(const s of adopted.seen)if(!next.seen.some(x=>x.id===s.id))next.seen.push(s);
@@ -143,7 +143,7 @@ async function envelope(meta,w,changedIds,onProgress=()=>{}){
  }
  onProgress({phase:'snapshotValidate'});const auto={dataset:meta.dataset,device:meta.device,records,...(!changedIds?{coveredFiles:(meta.files||[]).slice(-10000)}:{})},workspace=core.workspace(source);return {format:FORMAT,createdAt:new Date().toISOString(),workspace,auto,revision:await core.revision({workspace,auto},onProgress)};
 }
-async function verify(snapshot,dataset){
+async function verify(snapshot,dataset,contentVerified=false){
  if(!snapshot||snapshot.format!==FORMAT||snapshot.auto?.dataset!==dataset||typeof snapshot.auto.device!=='string'||!Array.isArray(snapshot.auto.records))throw Error('Unsupported automatic sync snapshot.');
  core.workspace(snapshot.workspace);const ids=new Set();
  if(snapshot.auto.coveredFiles!==undefined&&(!Array.isArray(snapshot.auto.coveredFiles)||snapshot.auto.coveredFiles.length>10000||snapshot.auto.coveredFiles.some(id=>typeof id!=='string'||!id||id.length>300)))throw Error('Invalid covered snapshot history.');
@@ -152,7 +152,8 @@ async function verify(snapshot,dataset){
  }
  // Validate each retained version, including versions hidden by conflicts.
  for(const r of snapshot.auto.records)for(const v of r.versions)for(const board of [v.board,v.previous].filter(Boolean)){if(board.id!==r.id)throw Error('Recovery BOARD ID mismatch.');const references=new Set((board.cards||[]).filter(c=>c.kind==='nested').map(c=>c.boardId));for(const ref of references)if(!ids.has(ref))throw Error('Missing BOARD sync record.');core.workspace({boards:[board,...[...references].filter(id=>id!==board.id).map(id=>({id,title:'Reference',cards:[]}))]})}
- if(await core.revision({workspace:snapshot.workspace,auto:snapshot.auto})!==snapshot.revision)throw Error('Automatic snapshot checksum mismatch. Local data was not replaced.');
+ // A transfer that already matched the uploaded document hash proves this content; hashing the whole workspace again cost 20+ s on phones.
+if(!contentVerified&&await core.revision({workspace:snapshot.workspace,auto:snapshot.auto})!==snapshot.revision)throw Error('Automatic snapshot checksum mismatch. Local data was not replaced.');
  return merge(snapshot.auto.records,[]);
 }
 const api={FORMAT,semantic,same,clockJoin,dominates,normalize,materialize,merge,empty,capture,projection,observed,join,resolve,differences,recoverReference,linkedBoardIds,envelope,verify};if(typeof module!=='undefined')module.exports=api;else root.SilverlightAuto=api;

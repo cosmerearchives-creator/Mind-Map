@@ -1,3 +1,9 @@
+# Archives of Arcanum 0.18.10 — sync keeps running with the screen off
+
+- On Android, the workspace keeps running while the screen is off, so a sync no longer freezes or starts over and the canvas no longer reloads when you turn the screen back on.
+- If Android still closes the workspace, the app reopens it and continues the sync instead of closing.
+- A new device's first sync skips about 20 seconds of extra merging and a second full check of each downloaded copy, and saves images in batches.
+
 # Archives of Arcanum 0.18.9 — faster sync, Board assistant and Sticky options
 
 - Sync is more reliable across devices. Edits made just before leaving the app are sent, editing during a sync no longer slows it down, and an unreadable cloud copy no longer stops sync.
