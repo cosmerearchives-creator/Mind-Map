@@ -203,18 +203,18 @@ async function cycle(){
   }
   const known=new Set(meta.files),remote=[];let cloudHashes=[];
   for(const file of [...files].sort((a,b)=>String(b.createdTime).localeCompare(String(a.createdTime)))){if(known.has(file.id)||skipped.has(file.id))continue;diagnostic.stage('download');let snapshot,records;
-   try{const result=await call('download',{fileId:file.id,objectResult:true,lazyResult:true,dataset:meta.dataset});snapshot=(typeof result.snapshot==='string'?JSON.parse(result.snapshot):result.snapshot);records=await crdt.verify(snapshot,meta.dataset);failures.delete(file.id)}
+   try{const result=await call('download',{fileId:file.id,objectResult:true,lazyResult:true,dataset:meta.dataset});snapshot=(typeof result.snapshot==='string'?JSON.parse(result.snapshot):result.snapshot);records=await crdt.verify(snapshot,meta.dataset,result.contentVerified===true);failures.delete(file.id)}
    catch(e){if(!unreadable(e))throw e;const count=(failures.get(file.id)?.count||0)+1;failures.set(file.id,{count,reason:e.message});if(count<3)throw e;
     // A damaged copy, or one from a newer app version, must not block every other change. Its sender's next full checkpoint covers it.
     skipped.set(file.id,{reason:e.message,at:Date.now()});failures.delete(file.id);continue}
    diagnostic.stage('hash');for(const r of records)remote.push(r);cloudHashes.push(await recordRevision(records));known.add(file.id);for(const covered of snapshot.auto.coveredFiles||[]){known.add(covered);skipped.delete(covered)}}
-  // A new device downloads several partial snapshots. Their combined records may already match everything it holds,
-  // which lets it skip re-uploading the whole workspace right after joining.
-  if(remote.length&&cloudHashes.length>1){diagnostic.stage('hash');cloudHashes.push(await recordRevision(await crdt.merge([],remote)))}
+  
   if(!available()||!meta.enabled){waitForWorkspace();return}
   // Capture intervening edits before learning remote clocks; they are concurrent, not overwrites.
   diagnostic.stage('capture');
-  const current=clone(app.getState());let expected=state(),next=await captureSaved(meta,current);if(next.bootstrap){const stamp=generation;next=await crdt.join(next,current,remote);delete next.bootstrap;capturedGeneration=stamp;fullCapture=false;for(const [id,at]of dirtyBoards)if(at<=stamp)dirtyBoards.delete(id)}else if(remote.length)next.records=await mergeChanged(next.records,remote);next.files=[...known];
+  const current=clone(app.getState());let expected=state(),next=await captureSaved(meta,current);if(next.bootstrap){const stamp=generation;next=await crdt.join(next,current,remote);delete next.bootstrap;
+// A joining device that adds nothing of its own now holds exactly the merged cloud records, so its first cycle need not re-upload them.
+if(next.cloudOnly&&cloudHashes.length>1)cloudHashes.push(await recordRevision(next.records));delete next.cloudOnly;capturedGeneration=stamp;fullCapture=false;for(const [id,at]of dirtyBoards)if(at<=stamp)dirtyBoards.delete(id)}else if(remote.length)next.records=await mergeChanged(next.records,remote);next.files=[...known];
   const changedRemote=remote.length&&!meta.bootstrap&&!next.deferred&&!next.missing?.length&&!next.conflicts?.length?[...new Set(remote.map(r=>r.id))]:null;
   const localOnly=!remote.length&&!next.deferred&&!next.missing?.length&&!next.conflicts?.length;const projected=localOnly?{workspace:current,missing:[],conflicts:[]}:changedRemote?await projectChanged(next,current,changedRemote):await crdt.projection(next.records,current);let incoming=null;
   const protectedIds=app.protectedBoards?.()||[];next.deferred=false;

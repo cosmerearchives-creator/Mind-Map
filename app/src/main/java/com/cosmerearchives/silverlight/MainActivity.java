@@ -13,6 +13,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -57,6 +58,9 @@ public class MainActivity extends Activity {
         if (state == null || !state.containsKey("arcanumToken")) arcanumShare.accept(getIntent());
         manager = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
         webView = new WebView(this);
+        // By default Android lowers the page's process as soon as the WebView is hidden, so a screen-off can freeze or
+        // kill it: syncs stalled for many minutes and the canvas reloaded on every wake. Keep it at the app's own priority.
+        webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
         setContentView(webView);
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -66,6 +70,16 @@ public class MainActivity extends Activity {
         WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this)).build();
         webView.setWebViewClient(new WebViewClientCompat() {
+            @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                // If Android still reclaims the page (for example when memory runs out), rebuild it instead of closing the app.
+                // Sync resumes from its saved checkpoints.
+                if (view != webView) return true;
+                if (view.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) view.getParent()).removeView(view);
+                webView = null;
+                view.destroy();
+                recreate();
+                return true;
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 Uri uri = req.getUrl();
                 if ("https".equals(uri.getScheme()) && "appassets.androidplatform.net".equals(uri.getHost()) && uri.getPath().startsWith("/assets/")) return false;
@@ -274,7 +288,7 @@ public class MainActivity extends Activity {
         if (webView == null) { super.onBackPressed(); return; }
         webView.evaluateJavascript("Boolean(window.silverlightBack && window.silverlightBack())", result -> {
             if (!"true".equals(result)) {
-                if (webView.canGoBack()) webView.goBack();
+                if (webView != null && webView.canGoBack()) webView.goBack();
                 else MainActivity.super.onBackPressed();
             }
         });
