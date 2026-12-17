@@ -1,3 +1,13 @@
+# Archives of Arcanum 0.18.9 — faster sync, Board assistant and Sticky options
+
+- Sync is more reliable across devices. Edits made just before leaving the app are sent, editing during a sync no longer slows it down, and an unreadable cloud copy no longer stops sync.
+- A new device's first sync of a large workspace is faster, keeps running on Android when the screen turns off, and shows progress during the long final step.
+- Old automatic cloud copies from this device are cleaned up after 30 days.
+- Board assistant: build or extend a Board with Claude or ChatGPT. Find to Board collects every Sticky that mentions given words onto a new Board.
+- Selecting Stickies shows their colors, favorite colors, a color wheel and More options in the top bar.
+- Press Backspace with nothing selected to go back to the previous Board.
+- Releases now ship only Archives-of-Arcanum.apk and Archives-of-Arcanum-Setup.exe.
+
 # Archives of Arcanum 0.18.8 — Codex library and pinch zoom
 
 - The Codex library shows one row per layer and book. Layers collapse, their actions sit behind a menu button, and the dialog buttons stay on screen.
