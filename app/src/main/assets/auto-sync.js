@@ -201,13 +201,17 @@ async function cycle(){
    const current=clone(app.getState()),expected=state(),captured=await captureSaved(meta,current);
    await persist(captured,null,expected);
   }
-  const known=new Set(meta.files),remote=[];let cloudHashes=[];
+  const known=new Set(meta.files),remote=[],remoteKeys=new Set();let cloudHashes=[];
   for(const file of [...files].sort((a,b)=>String(b.createdTime).localeCompare(String(a.createdTime)))){if(known.has(file.id)||skipped.has(file.id))continue;diagnostic.stage('download');let snapshot,records;
    try{const result=await call('download',{fileId:file.id,objectResult:true,lazyResult:true,dataset:meta.dataset});snapshot=(typeof result.snapshot==='string'?JSON.parse(result.snapshot):result.snapshot);records=await crdt.verify(snapshot,meta.dataset,result.contentVerified===true);failures.delete(file.id)}
    catch(e){if(!unreadable(e))throw e;const count=(failures.get(file.id)?.count||0)+1;failures.set(file.id,{count,reason:e.message});if(count<3)throw e;
     // A damaged copy, or one from a newer app version, must not block every other change. Its sender's next full checkpoint covers it.
     skipped.set(file.id,{reason:e.message,at:Date.now()});failures.delete(file.id);continue}
-   diagnostic.stage('hash');for(const r of records)remote.push(r);cloudHashes.push(await recordRevision(records));known.add(file.id);for(const covered of snapshot.auto.coveredFiles||[]){known.add(covered);skipped.delete(covered)}}
+   diagnostic.stage('hash');// A new device downloads several full copies that mostly repeat the same records. Keep one copy of each identical record:
+// the duplicates multiplied the memory and time of the merge that follows.
+for(const r of records){const key=r.id+'\n'+JSON.stringify(r.versions.map(v=>v.clock));if(!remoteKeys.has(key)){remoteKeys.add(key);remote.push(r)}}cloudHashes.push(await recordRevision(records));known.add(file.id);for(const covered of snapshot.auto.coveredFiles||[]){known.add(covered);skipped.delete(covered)}
+   // Drop this copy before downloading the next one; a suspended loop otherwise keeps the last copy alive.
+   snapshot=records=null;}
   
   if(!available()||!meta.enabled){waitForWorkspace();return}
   // Capture intervening edits before learning remote clocks; they are concurrent, not overwrites.
@@ -216,14 +220,16 @@ async function cycle(){
 // A joining device that adds nothing of its own now holds exactly the merged cloud records, so its first cycle need not re-upload them.
 if(next.cloudOnly&&cloudHashes.length>1)cloudHashes.push(await recordRevision(next.records));delete next.cloudOnly;capturedGeneration=stamp;fullCapture=false;for(const [id,at]of dirtyBoards)if(at<=stamp)dirtyBoards.delete(id)}else if(remote.length)next.records=await mergeChanged(next.records,remote);next.files=[...known];
   const changedRemote=remote.length&&!meta.bootstrap&&!next.deferred&&!next.missing?.length&&!next.conflicts?.length?[...new Set(remote.map(r=>r.id))]:null;
-  const localOnly=!remote.length&&!next.deferred&&!next.missing?.length&&!next.conflicts?.length;const projected=localOnly?{workspace:current,missing:[],conflicts:[]}:changedRemote?await projectChanged(next,current,changedRemote):await crdt.projection(next.records,current);let incoming=null;
+  const localOnly=!remote.length&&!next.deferred&&!next.missing?.length&&!next.conflicts?.length;
+// The downloaded records are merged into next by now; release them before projection and observation need the memory.
+remote.length=0;remoteKeys.clear();let projected=localOnly?{workspace:current,missing:[],conflicts:[]}:changedRemote?await projectChanged(next,current,changedRemote):await crdt.projection(next.records,current);let incoming=null;
   const protectedIds=app.protectedBoards?.()||[];next.deferred=false;
   if(!projected.missing.length){core.workspace(projected.workspace);incoming=projected.workspace;
    for(const id of protectedIds){const local=current.boards.find(b=>b.id===id),remote=incoming.boards.find(b=>b.id===id);if(SilverlightAssets.fingerprint(local||null)!==SilverlightAssets.fingerprint(remote||null)){next.deferred=true;incoming.boards=incoming.boards.filter(b=>b.id!==id);if(local)incoming.boards.push(local)}}
    if(!localOnly)next=changedRemote?await observeChanged(next,incoming,protectedIds,changedRemote):await crdt.observed(next,incoming,protectedIds)}
   next.missing=projected.missing;next.conflicts=projected.conflicts;
   if(!available()){waitForWorkspace();return}
-  await persist(next,incoming&&SilverlightAssets.fingerprint(current.boards)!==SilverlightAssets.fingerprint(incoming.boards)?incoming:null,expected);
+  await persist(next,incoming&&SilverlightAssets.fingerprint(current.boards)!==SilverlightAssets.fingerprint(incoming.boards)?incoming:null,expected);projected=incoming=null;
   diagnostic.stage('hash');const digestGeneration=capturedGeneration,digest=await recordRevision(meta.records);
   if(cloudHashes.includes(digest)&&(meta.published!==digest||!meta.publishedRecords)){
    // A verified remote snapshot matches every local record clock. Seed the

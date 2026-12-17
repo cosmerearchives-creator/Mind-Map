@@ -62,13 +62,14 @@ async function capture(meta,workspace,changedIds){
 }
 const sameClock=(a,b)=>dominates(a,b)&&dominates(b,a);
 function projection(records,current){
- const existing=new Map(current.boards.map(b=>[b.id,b])),boards=[],conflicts=[],selected=[];
- for(const r of records){const combined=r.versions.length>1?materialize(r.versions):null;let chosen=combined||r.versions.find(v=>same(v.board,existing.get(r.id)||null))||r.versions.find(v=>v.board!==null)||r.versions[0];if(chosen.board)boards.push(copy(same(chosen.board,existing.get(r.id)||null)?existing.get(r.id):chosen.board));selected.push({id:r.id,board:chosen.board,clock:chosen.clock});if(r.versions.length>1&&!combined)conflicts.push(r.id)}
+ const existing=new Map(current.boards.map(b=>[b.id,b])),boards=[],conflicts=[];
+ for(const r of records){const combined=r.versions.length>1?materialize(r.versions):null;let chosen=combined||r.versions.find(v=>same(v.board,existing.get(r.id)||null))||r.versions.find(v=>v.board!==null)||r.versions[0];if(chosen.board)boards.push(copy(same(chosen.board,existing.get(r.id)||null)?existing.get(r.id):chosen.board));if(r.versions.length>1&&!combined)conflicts.push(r.id)}
  const order=new Map(current.boards.map((b,i)=>[b.id,i]));boards.sort((a,b)=>(order.get(a.id)??Infinity)-(order.get(b.id)??Infinity)||compare(a.id,b.id));
  const ids=new Set(boards.map(b=>b.id)),missing=[];for(const b of boards)for(const c of b.cards)if(c.kind==='nested'&&!ids.has(c.boardId)&&!missing.includes(c.boardId))missing.push(c.boardId);
- return {workspace:{...copy(current),boards},selected,conflicts,missing};
+ return {workspace:{...copy({...current,boards:[]}),boards},conflicts,missing};
 }
-async function observed(meta,w,protectedIds=[]){const blocked=new Set(protectedIds),next=copy(meta),boards=new Map(w.boards.map(b=>[b.id,b])),old=new Map(next.seen.map(x=>[x.id,x]));next.seen=[];for(const r of next.records){if(blocked.has(r.id)&&old.has(r.id)){next.seen.push(copy(old.get(r.id)));continue}const board=boards.get(r.id)||null,hash=await core.revision(semantic(board)),v=r.versions.find(x=>same(x.board,board));next.seen.push({id:r.id,hash,clock:(same(materialize(r.versions)?.board||null,board)?materialize(r.versions)?.clock:null)||v?.clock||old.get(r.id)?.clock||[]})}return next}
+// Only seen is rebuilt, so the records are shared rather than deep-copied: a full copy of a large workspace ran phones out of memory.
+async function observed(meta,w,protectedIds=[]){const blocked=new Set(protectedIds),next={...meta,seen:(meta.seen||[]).map(copy)},boards=new Map(w.boards.map(b=>[b.id,b])),old=new Map(next.seen.map(x=>[x.id,x]));next.seen=[];for(const r of next.records){if(blocked.has(r.id)&&old.has(r.id)){next.seen.push(copy(old.get(r.id)));continue}const board=boards.get(r.id)||null,shape=semantic(board),hash=await core.revision(shape),v=r.versions.find(x=>equal(semantic(x.board),shape)),combined=materialize(r.versions);next.seen.push({id:r.id,hash,clock:(equal(semantic(combined?.board||null),shape)?combined?.clock:null)||v?.clock||old.get(r.id)?.clock||[]})}return next}
 async function join(meta,w,remote){
  const next=await capture(meta,w),projected=projection(remote,w),boards=new Map(projected.workspace.boards.map(b=>[b.id,b]));
  // Identical local Boards adopt existing clocks rather than inventing an edit.
