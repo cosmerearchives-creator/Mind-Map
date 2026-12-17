@@ -1,3 +1,8 @@
+# Archives of Arcanum 0.18.11 — lighter first sync on phones
+
+- A new device's first sync of a large workspace uses less memory in its final steps, where phones could run out of memory and restart the sync.
+- Repeated records from several cloud copies are kept once, and copies the sync no longer needs are released sooner.
+
 # Archives of Arcanum 0.18.10 — sync keeps running with the screen off
 
 - On Android, the workspace keeps running while the screen is off, so a sync no longer freezes or starts over and the canvas no longer reloads when you turn the screen back on.
