@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),D=require('../app/src/main/assets/sync-diagnostics.js');
-let time=0,saved='',renders=0;const storage={getItem:()=>saved,setItem:(_,v)=>saved=v},d=D.create({now:()=>time,wall:()=>1700000000000+time,storage,render:()=>renders++});
+let time=0,saved='',renders=0;const kept=new Map(),storage={getItem:k=>k==='silverlight.syncDiagnostics.v1'?saved:kept.get(k)??null,setItem:(k,v)=>{if(k==='silverlight.syncDiagnostics.v1')saved=v;else kept.set(k,v)}},d=D.create({now:()=>time,wall:()=>1700000000000+time,storage,render:()=>renders++});
 d.begin();d.stage('images',{completed:2,secret:'TOKEN-CANARY',title:'BOARD-CANARY'});time=61000;d.tick();assert.equal(d.snapshot().stalled,true);assert.ok(d.report().events.some(e=>e.event==='stall'));
 d.stage('images',{completed:3});assert.equal(d.snapshot().stalled,false);assert.equal(d.snapshot().stageMs,61000,'advancement does not reset stage duration');
 d.stage('uploading',{completed:2,total:5,reused:1});assert.equal(d.snapshot().completed,2);time+=1000;d.finish('retry',new Error('HTTP 503 TOKEN-CANARY BOARD-CANARY'),3000);assert.equal(d.snapshot().retryMs,3000);assert.equal(d.report().events.at(-1).error,'network');assert.equal(d.snapshot().active,false);assert.ok(!JSON.stringify(d.report()).includes('CANARY'));
@@ -18,3 +18,11 @@ d.begin();
 d.stage('receiving',{bytes:32768,private:'TOKEN-CANARY'});
 assert.equal(d.report().current.bytes,32768);
 assert.ok(!JSON.stringify(d.report()).includes('CANARY'));
+
+{let t=0;const stored=new Map(),st={getItem:k=>stored.get(k)??null,setItem:(k,v)=>stored.set(k,v)},make=()=>D.create({now:()=>t,wall:()=>1700000000000+t,storage:st});let k=make();
+k.begin();k.stage('images');t+=90000;k.finish();for(let i=0;i<20;i++){k.begin();k.stage('hash');t+=500;k.finish('retry',new Error('Workspace changed; retrying sync.'))}k.begin();k.stage('uploading');t+=40000;k.tick();
+k=make();k.begin();t+=1000;k.finish();const r=k.report();
+assert.deepEqual(r.recentRuns.map(x=>[x.outcome,x.end||x.stage,x.wallMs]),[['finished','complete',90000],['interrupted','uploading',40000]],'long runs survive short retries and a page restart');
+assert.equal(r.pageStarts.length,2);assert.ok(r.lastRun.run>r.recentRuns[1].run,'run numbers continue after a restart');
+for(let i=0;i<5;i++){k.begin();k.stage('hash');t+=31000;k.finish()}assert.equal(k.report().recentRuns.length,3);
+console.log('PASS: last three long sync runs and page restarts kept across restarts.')}

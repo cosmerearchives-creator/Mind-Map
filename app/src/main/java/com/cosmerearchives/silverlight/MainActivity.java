@@ -330,6 +330,12 @@ public class MainActivity extends Activity {
         if (backupFiles != null) backupFiles.close();
         if (syncDiagnosticSave != null) syncDiagnosticSave.close();
         if (driveSync != null) driveSync.close();
+        // Release the page with the activity. Otherwise a rebuilt activity runs a second copy of the app beside the old one until it is collected.
+        if (webView != null) {
+            if (webView.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) webView.getParent()).removeView(webView);
+            webView.destroy();
+            webView = null;
+        }
         super.onDestroy();
     }
 }

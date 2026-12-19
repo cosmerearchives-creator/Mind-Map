@@ -81,6 +81,64 @@ public class SyncDiagnosticSaveTest {
         }
     }
 
+    @Test public void rotatingKeepsTheRunningPage() throws Exception {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        Activity activity = instrumentation.startActivitySync(new Intent(instrumentation.getTargetContext(), MainActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        try {
+            waitFor(activity, "document.readyState", JSONObject.quote("complete"));
+            evaluate(activity, "window.rotationMarker = 'kept'");
+            instrumentation.runOnMainSync(() -> activity.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
+            Thread.sleep(2000);
+            instrumentation.runOnMainSync(() -> activity.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
+            Thread.sleep(2000);
+            assertFalse("rotation must not rebuild the activity", activity.isDestroyed());
+            assertEquals(JSONObject.quote("kept"), evaluate(activity, "window.rotationMarker"));
+        } finally {
+            instrumentation.runOnMainSync(() -> {
+                activity.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                activity.finish();
+            });
+        }
+    }
+
+    @Test public void writesTheReportWhenTheAppIsRebuiltWhileThePickerIsOpen() throws Exception {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        var context = instrumentation.getTargetContext();
+        Activity activity = instrumentation.startActivitySync(new Intent(context, MainActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        ContentResolver resolver = context.getContentResolver();
+        Uri destination = newDocument(resolver, "Download/ArcanumRebuild/", "archives-of-arcanum-sync-diagnostics.json");
+        var monitor = new Instrumentation.ActivityMonitor() {
+            @Override public Instrumentation.ActivityResult onStartActivity(Intent intent) {
+                return Intent.ACTION_CREATE_DOCUMENT.equals(intent.getAction())
+                    ? new Instrumentation.ActivityResult(Activity.RESULT_OK, new Intent().setData(destination)) : null;
+            }
+        };
+        instrumentation.addMonitor(monitor);
+        try {
+            // A different instance starts the save: the picker result reaches the activity's own instance, as it does
+            // after Android rebuilds the activity, and that instance has to find the report in the cache.
+            String report = "{\"format\":\"silverlight-sync-diagnostics-v1\",\"events\":[]}";
+            instrumentation.runOnMainSync(() -> new SyncDiagnosticSave(activity).begin(report, status -> { }));
+            long end = System.currentTimeMillis() + 15000;
+            String saved = "";
+            while (System.currentTimeMillis() < end) {
+                try (InputStream input = resolver.openInputStream(destination)) {
+                    saved = input == null ? "" : new String(input.readAllBytes(), StandardCharsets.UTF_8);
+                }
+                if (report.equals(saved)) break;
+                Thread.sleep(100);
+            }
+            assertEquals(report, saved);
+            assertFalse(new java.io.File(context.getCacheDir(), "sync-diagnostics-pending.json").exists());
+        } finally {
+            instrumentation.removeMonitor(monitor);
+            resolver.delete(destination, null, null);
+            instrumentation.runOnMainSync(activity::finish);
+        }
+    }
+
     private static Uri newDocument(ContentResolver resolver, String path, String filename) {
         ContentValues values = new ContentValues();
         values.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
