@@ -5,13 +5,13 @@ const assert = require('node:assert/strict'), vm = require('node:vm'), fs = requ
 const source = fs.readFileSync(require.resolve('../app/src/main/assets/auto-sync.js'), 'utf8');
 const retention = require('../app/src/main/assets/snapshot-retention.js');
 
-function harness({ files = [], download, writeSync, meta: extra = {}, bridge } = {}) {
+function harness({ files = [], download, writeSync, meta: extra = {}, bridge, auto: extraAuto = {} } = {}) {
   let cycle, durable;
   const requests = [], listeners = {}, statuses = [], pruned = [];
   const state = { boards: [] };
   const initial = { version: 1, enabled: true, account: 'a', dataset: 'd', device: 'pc', records: [], seen: [], files: [], published: 'records', publishedRecords: {}, ...extra };
   const auto = { capture: m => structuredClone(m), merge: r => r, projection: () => ({ workspace: state, missing: [], conflicts: [] }), observed: m => m,
-    verify: async s => { if (s.bad) throw Error('Unsupported automatic sync snapshot.'); return []; } };
+    verify: async s => { if (s.bad) throw Error('Unsupported automatic sync snapshot.'); return []; }, ...extraAuto };
   const document = { visibilityState: 'visible', addEventListener(type, fn) { listeners[type] = fn; },
     querySelector(selector) { return selector === '#driveSync' ? { dataset: {}, setAttribute() {} } : selector === '#autoStatus' ? { set textContent(v) { statuses.push(v); } } : null; } };
   const sandbox = { crypto: { randomUUID: () => '00000000-0000-4000-8000-' + String(++uuid).padStart(12, '0') }, window: { addEventListener() {}, ...(bridge ? { ArcanumBackgroundSync: bridge } : {}) }, document, navigator: { onLine: true }, setInterval() { return 1; }, clearInterval() {}, Date, Math, console, SyntaxError,
@@ -104,5 +104,26 @@ function harness({ files = [], download, writeSync, meta: extra = {}, bridge } =
     assert.ok(h.durable()?.lastSynced, 'hidden sync ran under the native session');
     assert.ok(sent.some(m => m.op === 'finish' && m.id === armedMsg.id), 'native session finished when nothing is pending');
   }
+  // 7. A device catching up merges and saves about one workspace's worth of cloud copies per cycle, newest first, and uploads only once caught up.
+  {
+    const rec = (id, clock) => ({ id, versions: [{ clock, board: { id, title: id, cards: [] } }] });
+    const copies = { f3: [rec('b1', [['pc', 3]]), rec('b2', [['pc', 3]])], f2: [rec('b1', [['pc', 2], ['tablet', 1]]), rec('b2', [['pc', 2]])], f1: [rec('b1', [['pc', 1]])] };
+    const files = [{ id: 'f1', createdTime: '2026-01-01T00:00:00Z' }, { id: 'f2', createdTime: '2026-01-02T00:00:00Z' }, { id: 'f3', createdTime: '2026-01-03T00:00:00Z' }].map(f => ({ ...f, appProperties: { protocol: 'auto-v1', dataset: 'd' } }));
+    const order = [], dominates = (a, b) => b.every(([d, n]) => (a.find(x => x[0] === d)?.[1] || 0) >= n);
+    const h = harness({ files, meta: { records: [rec('b1', [['pc', 1]]), rec('b2', [['pc', 1]])] },
+      download: id => { order.push(id); return { snapshot: { auto: { coveredFiles: [] }, id } }; },
+      auto: { verify: async s => structuredClone(copies[s.id]), clockJoin: c => c, dominates, observedSeen: m => m.seen } });
+    await h.api.start();
+    await h.run();
+    assert.deepEqual(order, ['f3'], 'first step stops after one full copy');
+    assert.deepEqual(h.durable().files, ['f3'], 'progress is saved after the step');
+    assert.equal(h.requests.at(-1), 300, 'the next step starts right away');
+    await h.run();
+    assert.deepEqual(order, ['f3', 'f2'], 'the next step continues with the remaining copies');
+    await h.run();
+    assert.deepEqual(order, ['f3', 'f2', 'f1']);
+    assert.deepEqual([...h.durable().files].sort(), ['f1', 'f2', 'f3'], 'every copy is merged in the end');
+  }
+  console.log('PASS: catching up in saved steps, newest copy first.');
   console.log('PASS: edit deferrals retry promptly, failures back off with jitter, unreadable copies are quarantined, hidden apps flush unsent edits, Android arms background sync before leaving the foreground, cleanup waits for a complete checkpoint.');
 })().catch(e => { console.error(e); process.exit(1); });

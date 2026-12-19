@@ -201,7 +201,7 @@ async function cycle(){
   const files=(repair||!delta?await transport.list({...args,...(!repair&&newest?{after:new Date(Math.max(0,newest-OVERLAP)).toISOString()}:{})}):delta.files).filter(f=>f.appProperties?.protocol==='auto-v1'&&f.appProperties?.dataset===meta.dataset);
   const acceptCursor=()=>{if(delta?.cursor)changeCursor=delta.cursor};
   checkBackground();
-  const knownFiles=new Set(meta.files),unseen=files.filter(f=>!knownFiles.has(f.id)&&!skipped.has(f.id));if(!unseen.length&&generation===cleanGeneration&&recordDigest&&meta.published===recordDigest&&!meta.deferred){await compactIfQuiet();checkBackground();acceptCursor();markPoll(files,repair);settled();if(backgroundSync?.active&&generation===cleanGeneration)endBackground();schedule(generation!==cleanGeneration?EDIT_DELAY:idleDelay());return}
+  const knownFiles=new Set(meta.files),unseen=files.filter(f=>!knownFiles.has(f.id)&&!skipped.has(f.id));if(unseen.length)diagnostic.backlog?.(unseen.map(f=>({own:f.appProperties?.device===meta.device,platform:f.appProperties?.platform,createdAt:Date.parse(f.createdTime)})),files.length,meta.files.length);if(!unseen.length&&generation===cleanGeneration&&recordDigest&&meta.published===recordDigest&&!meta.deferred){await compactIfQuiet();checkBackground();acceptCursor();markPoll(files,repair);settled();if(backgroundSync?.active&&generation===cleanGeneration)endBackground();schedule(generation!==cleanGeneration?EDIT_DELAY:idleDelay());return}
   diagnostic.begin();status('Syncing','Live sync · checking saved changes');
   // Persist local clocks before waiting on remote downloads. With no downloads,
   // the pre-upload transaction below can save those clocks once.
@@ -210,7 +210,7 @@ async function cycle(){
    const current=clone(app.getState()),expected=state(),captured=await captureSaved(meta,current);
    await persist(captured,null,expected);
   }
-  const known=new Set(meta.files),remote=[],remoteClocks=new Map();let cloudHashes=[];
+  const known=new Set(meta.files),remote=[],remoteClocks=new Map();let cloudHashes=[],catchingUp=false;
   for(const file of [...files].sort((a,b)=>String(b.createdTime).localeCompare(String(a.createdTime)))){if(known.has(file.id)||skipped.has(file.id))continue;diagnostic.stage('download');let snapshot,records;
    try{const result=await call('download',{fileId:file.id,objectResult:true,lazyResult:true,dataset:meta.dataset});snapshot=(typeof result.snapshot==='string'?JSON.parse(result.snapshot):result.snapshot);records=await crdt.verify(snapshot,meta.dataset,result.contentVerified===true);failures.delete(file.id)}
    catch(e){if(!unreadable(e))throw e;const count=(failures.get(file.id)?.count||0)+1;failures.set(file.id,{count,reason:e.message});if(count<3)throw e;
@@ -221,7 +221,10 @@ async function cycle(){
 // and the page ran out of memory while they piled up. Merging would drop the same versions later.
 for(const r of records){const kept=remoteClocks.get(r.id)||[],clocks=r.versions.map(v=>SilverlightAuto.clockJoin(v.clock));if(kept.length&&clocks.every(c=>kept.some(k=>SilverlightAuto.dominates(k,c))))continue;remote.push(r);remoteClocks.set(r.id,[...kept,...clocks])}cloudHashes.push(await recordRevision(records));known.add(file.id);for(const covered of snapshot.auto.coveredFiles||[]){known.add(covered);skipped.delete(covered)}
    // Drop this copy before downloading the next one; a suspended loop otherwise keeps the last copy alive.
-   snapshot=records=null;}
+   snapshot=records=null;
+   // Catch up in steps. Once about one workspace's worth of records is waiting, merge and save it before downloading more, so memory stays bounded
+   // and a restart resumes from here instead of downloading the whole backlog again. The next cycle starts right away and lists every file.
+   if(remote.length>=Math.max(1,meta.records.length)&&files.some(f=>!known.has(f.id)&&!skipped.has(f.id))){catchingUp=true;break}}
   
   if(!available()||!meta.enabled){waitForWorkspace();return}
   // Capture intervening edits before learning remote clocks; they are concurrent, not overwrites.
@@ -247,18 +250,18 @@ remote.length=0;remoteClocks.clear();let projected=localOnly?{workspace:current,
    next=clone(meta);next.published=digest;next.publishedRecords=recordClocks(meta.records);
    next.publishedFile='';await persist(next)
   }
-  if(meta.published!==digest){
+  if(!catchingUp&&meta.published!==digest){
    const optimized=!!transport.optimized?.(),revisions=recordClocks(meta.records),checkpoint=!meta.publishedRecords||(meta.incrementalUploads||0)>=49,changed=checkpoint?null:meta.records.filter(r=>meta.publishedRecords[r.id]!==revisions[r.id]).map(r=>r.id);
    const snapshot=await crdt.envelope(meta,app.getState(),changed);const result=await call('upload',{snapshot,optimized,dataset:meta.dataset});next=clone(meta);next.published=digest;next.publishedRecords=revisions;next.incrementalUploads=checkpoint?0:(meta.incrementalUploads||0)+1;next.incrementalHistory=true;next.publishedCheckpoint=!changed&&result.checkpoint!==false;next.publishedFile=result.id;next.publishedRevision=snapshot.revision;if(result.id&&!next.files.includes(result.id))next.files.push(result.id);await persist(next)
   }
-  expected=state();next=await captureSaved(meta,app.getState());diagnostic.stage('hash');recordDigest=capturedGeneration===digestGeneration?digest:await recordRevision(next.records);const stillPending=recordDigest!==meta.published;next.lastSynced=new Date().toISOString();if(!stillPending)next.__resumeDigest=recordDigest;await persist(next,null,expected);retry=3000;retryUntil=0;cleanGeneration=capturedGeneration;markPoll(files,repair);
-  if(meta.missing?.length||meta.conflicts?.length)status('Needs attention','Conflicting BOARD versions are preserved; open the cloud menu');else if(stillPending)status('Pending');else settled();
-  if(!stillPending)await cleanupOld();
+  expected=state();next=await captureSaved(meta,app.getState());diagnostic.stage('hash');recordDigest=capturedGeneration===digestGeneration?digest:await recordRevision(next.records);const stillPending=recordDigest!==meta.published;next.lastSynced=new Date().toISOString();if(!stillPending&&!catchingUp)next.__resumeDigest=recordDigest;await persist(next,null,expected);retry=3000;retryUntil=0;cleanGeneration=capturedGeneration;if(catchingUp)lastRepair=0;else markPoll(files,repair);
+  if(meta.missing?.length||meta.conflicts?.length)status('Needs attention','Conflicting BOARD versions are preserved; open the cloud menu');else if(catchingUp)status('Syncing','Live sync · catching up on cloud changes');else if(stillPending)status('Pending');else settled();
+  if(!stillPending&&!catchingUp)await cleanupOld();
   checkBackground();
-  acceptCursor();
+  if(!catchingUp)acceptCursor();
   if(meta.deferred&&backgroundSync?.active){waitForWorkspace();return}
   diagnostic.finish(meta.conflicts?.length||meta.missing?.length?'attention':'complete');
-  const pending=stillPending||generation!==cleanGeneration;
+  const pending=stillPending||catchingUp||generation!==cleanGeneration;
   if(backgroundSync?.active&&!pending)endBackground();
   if(!pending)flushHiddenUntil=0;
   arm();
