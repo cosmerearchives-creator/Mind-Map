@@ -260,7 +260,7 @@ remote.length=0;remoteClocks.clear();let projected=localOnly?{workspace:current,
   checkBackground();
   if(!catchingUp)acceptCursor();
   if(meta.deferred&&backgroundSync?.active){waitForWorkspace();return}
-  diagnostic.finish(meta.conflicts?.length||meta.missing?.length?'attention':'complete');
+  diagnostic.finish(meta.conflicts?.length||meta.missing?.length?'attention':catchingUp?'step':'complete');
   const pending=stillPending||catchingUp||generation!==cleanGeneration;
   if(backgroundSync?.active&&!pending)endBackground();
   if(!pending)flushHiddenUntil=0;
