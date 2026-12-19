@@ -97,15 +97,5 @@ window.installFindBoard = function (app) {
     $('#findBoardForm').onsubmit = e => { e.preventDefault(); act(false) };
     $('#findBoardQuery').focus();
   }
-  function decorate() {
-    const head = document.querySelector('.libraryHead');
-    if (head && !head.querySelector('#findBoard')) {
-      const b = document.createElement('button');
-      b.id = 'findBoard'; b.className = 'outline'; b.textContent = 'Find to Board';
-      b.title = 'Make a Board from every passage that mentions a word';
-      b.onclick = () => open();
-      head.insertBefore(b, head.querySelector('#newBoard') || null);
-    }
-  }
-  return { open, decorate, sources, chapters };
+  return { open, sources, chapters };
 };

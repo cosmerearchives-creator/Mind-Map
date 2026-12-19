@@ -230,15 +230,5 @@ window.installAssistant = function (app) {
     app.close(); app.navigate(board.id);
   }
 
-  function decorate() {
-    for (const host of [document.querySelector('.libraryHead'), document.querySelector('#canvas .tagToolbar')]) {
-      if (!host || host.querySelector('.assistantOpen')) continue;
-      const b = document.createElement('button');
-      b.className = 'outline assistantOpen'; b.textContent = 'Assistant';
-      b.title = 'Ask Claude or ChatGPT to build a Board from your books and documents';
-      b.onclick = open;
-      host.insertBefore(b, host.querySelector('#findBoard') || host.querySelector('#newBoard') || null);
-    }
-  }
-  return { open, decorate };
+  return { open };
 };
