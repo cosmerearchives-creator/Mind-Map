@@ -47,13 +47,12 @@ public class SyncDiagnosticSaveTest {
         instrumentation.addMonitor(monitor);
         try {
             waitFor(activity, "typeof document.querySelector('#driveSync')?.onclick === 'function' && Boolean(window.ArcanumSyncDiagnostics)", "true");
-            evaluate(activity, "document.querySelector('#driveSync').click()");
-            waitFor(activity, "Boolean(document.querySelector('#autoDiagnostics'))", "true");
+            openDriveDialog(activity);
             downloads = newDocument(resolver, "Download/", filename);
             subfolder = newDocument(resolver, "Download/ArcanumTest/", filename);
             for (Uri destination : new Uri[]{downloads, subfolder}) {
                 nextResult.set(new Instrumentation.ActivityResult(Activity.RESULT_OK, new Intent().setData(destination)));
-                evaluate(activity, "document.querySelector('#autoDiagnostics').click()");
+                clickDiagnostics(activity);
                 waitFor(activity, status(), JSONObject.quote("Diagnostic report saved."));
                 try (InputStream input = resolver.openInputStream(destination)) {
                     assertNotNull(input);
@@ -70,11 +69,11 @@ public class SyncDiagnosticSaveTest {
             assertTrue(picker.get().hasCategory(Intent.CATEGORY_OPENABLE));
 
             nextResult.set(new Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null));
-            evaluate(activity, "document.querySelector('#autoDiagnostics').click()");
+            clickDiagnostics(activity);
             waitFor(activity, status(), JSONObject.quote("Diagnostic save cancelled."));
             nextResult.set(new Instrumentation.ActivityResult(Activity.RESULT_OK,
                 new Intent().setData(Uri.parse("content://com.cosmerearchives.unavailable/document/test"))));
-            evaluate(activity, "document.querySelector('#autoDiagnostics').click()");
+            clickDiagnostics(activity);
             waitFor(activity, "Boolean(("+status()+")?.startsWith('Could not save diagnostics.'))", "true");
         } finally {
             instrumentation.removeMonitor(monitor);
@@ -147,6 +146,24 @@ public class SyncDiagnosticSaveTest {
         }
     }
 
+    private static void clickDiagnostics(Activity activity) throws Exception {
+        if (!"true".equals(evaluate(activity, "Boolean(document.querySelector('#autoDiagnostics'))"))) openDriveDialog(activity);
+        evaluate(activity, "document.querySelector('#autoDiagnostics').click()");
+    }
+
+    /** Startup can still replace the first dialog, so click again until the live sync panel shows. */
+    private static void openDriveDialog(Activity activity) throws Exception {
+        for (int attempt = 0; attempt < 5; attempt++) {
+            evaluate(activity, "document.querySelector('#driveSync').click()");
+            long end = System.currentTimeMillis() + 3000;
+            while (System.currentTimeMillis() < end) {
+                if ("true".equals(evaluate(activity, "Boolean(document.querySelector('#autoDiagnostics'))"))) return;
+                Thread.sleep(100);
+            }
+        }
+        waitFor(activity, "Boolean(document.querySelector('#autoDiagnostics'))", "true");
+    }
+
     private static Uri newDocument(ContentResolver resolver, String path, String filename) {
         ContentValues values = new ContentValues();
         values.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
@@ -169,7 +186,9 @@ public class SyncDiagnosticSaveTest {
             if (expected.equals(actual)) return;
             Thread.sleep(100);
         } while (System.currentTimeMillis() < end);
-        assertEquals(script, expected, actual);
+        // Say what the page showed instead, and whether it restarted, so a failure on the emulator can be read from the log.
+        String page = evaluate(activity, "JSON.stringify({modal:document.querySelector('#modalRoot .modal h2')?.textContent||null,panel:!!document.querySelector('#autoSyncPanel'),library:!!document.querySelector('.libraryHead'),canvas:!!document.querySelector('#canvas'),starts:JSON.parse(localStorage.getItem('silverlight.syncDiagnostics.runs.v1')||'{}').pages?.length||0,uptime:Math.round(performance.now())})");
+        assertEquals(script + " | page: " + page, expected, actual);
     }
 
     private static String evaluate(Activity activity, String script) throws Exception {
