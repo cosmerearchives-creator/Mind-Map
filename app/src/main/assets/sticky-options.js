@@ -5,7 +5,7 @@ window.installStickyOptions=function(app){
  'use strict';
  const dock=()=>document.querySelector('#sharedFormatting'),root=document.querySelector('#modalRoot');
  const bar=document.createElement('div');bar.className='richToolbar stickyOptionsBar';bar.setAttribute('role','toolbar');bar.setAttribute('aria-label','Sticky options');
- let frame=0,shownFor='';
+ let frame=0,shownFor='',shownBoard=null;
  const valid=c=>/^#[0-9a-f]{6}$/i.test(c||'');
  function targets(){
   const b=app.board();if(!b||!document.querySelector('#canvas:not([hidden])'))return [];
@@ -36,9 +36,9 @@ window.installStickyOptions=function(app){
   frame=0;const d=dock();if(!d)return;
   const cards=root?.firstChild?[]:targets();
   const stable=app.stable||(fn=>fn());
-  if(!cards.length){if(bar.isConnected)stable(()=>{bar.remove();shownFor='';if(!d.childElementCount)d.hidden=true});return}
+  if(!cards.length){if(bar.isConnected){const hide=()=>{bar.remove();shownFor='';if(!d.childElementCount)d.hidden=true};/* After switching Boards there is no on-screen content to hold still: the new Board keeps its own saved view. */app.board()?.id===shownBoard?stable(hide):hide()}return}
   paint(cards);
-  if(!bar.isConnected){for(const child of [...d.children])if(child!==bar)return;stable(()=>{d.append(bar);d.hidden=false})}
+  if(!bar.isConnected){for(const child of [...d.children])if(child!==bar)return;stable(()=>{d.append(bar);d.hidden=false});shownBoard=app.board()?.id??null}
  }
  function schedule(){if(!frame)frame=requestAnimationFrame(refresh)}
  new MutationObserver(schedule).observe(document.body,{subtree:true,childList:false,attributes:true,attributeFilter:['aria-selected']});
