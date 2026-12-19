@@ -1,6 +1,6 @@
 window.installAutoSync=function(app,transport){
 'use strict';
-const core=SilverlightSync,crdt=new Proxy(SilverlightAuto,{get(target,key){return ['join','capture','verify','observed','envelope','merge','projection','resolve','recoverReference'].includes(key)?(...values)=>SilverlightTasks.run('auto',{method:key,values},e=>diagnostic.stage(Object.hasOwn(SilverlightSyncDiagnostics.STAGES,e.phase)?e.phase:e.phase==='images'?'images':(Object.hasOwn(SilverlightSyncDiagnostics.STAGES,key)?key:'worker'),e)):target[key]}});
+const core=SilverlightSync,crdt=new Proxy(SilverlightAuto,{get(target,key){return ['join','capture','verify','observed','observedSeen','envelope','merge','projection','resolve','recoverReference'].includes(key)?(...values)=>SilverlightTasks.run('auto',{method:key,values},e=>diagnostic.stage(Object.hasOwn(SilverlightSyncDiagnostics.STAGES,e.phase)?e.phase:e.phase==='images'?'images':(key==='observedSeen'?'observed':Object.hasOwn(SilverlightSyncDiagnostics.STAGES,key)?key:'worker'),e)):target[key]}});
 let meta=null,running=false,retry=3000,label='Live sync is off',message='',started=false,generation=1,cleanGeneration=0,recordDigest=null,retryUntil=0,lastRepair=0,newest=0,lastChecked=0,changeCursor='',cursorDataset='',capturedGeneration=-1,sessionCache=null,sessionAt=0;const dirtyBoards=new Map(),uncommitted=new Map();let uncommittedFull=false,activeAt=Date.now();
 // Unreadable cloud copies, kept in memory so an updated app reads them again after restart.
 const skipped=new Map(),failures=new Map();
@@ -179,7 +179,7 @@ async function projectChanged(next,current,ids){
 }
 async function observeChanged(next,incoming,protectedIds,ids){
  const wanted=new Set(ids),partial={...next,records:next.records.filter(r=>wanted.has(r.id)),seen:next.seen.filter(s=>wanted.has(s.id))},workspace={...incoming,boards:incoming.boards.map(b=>wanted.has(b.id)?b:{id:b.id,title:b.title,cards:[],connections:[]})};
- const result=await crdt.observed(partial,workspace,protectedIds);return {...next,seen:[...next.seen.filter(s=>!wanted.has(s.id)),...result.seen]};
+ const seen=await crdt.observedSeen(partial,workspace,protectedIds);return {...next,seen:[...next.seen.filter(s=>!wanted.has(s.id)),...seen]};
 }
 async function cycle(){
  if(running||!meta?.enabled)return;
@@ -210,15 +210,16 @@ async function cycle(){
    const current=clone(app.getState()),expected=state(),captured=await captureSaved(meta,current);
    await persist(captured,null,expected);
   }
-  const known=new Set(meta.files),remote=[],remoteKeys=new Set();let cloudHashes=[];
+  const known=new Set(meta.files),remote=[],remoteClocks=new Map();let cloudHashes=[];
   for(const file of [...files].sort((a,b)=>String(b.createdTime).localeCompare(String(a.createdTime)))){if(known.has(file.id)||skipped.has(file.id))continue;diagnostic.stage('download');let snapshot,records;
    try{const result=await call('download',{fileId:file.id,objectResult:true,lazyResult:true,dataset:meta.dataset});snapshot=(typeof result.snapshot==='string'?JSON.parse(result.snapshot):result.snapshot);records=await crdt.verify(snapshot,meta.dataset,result.contentVerified===true);failures.delete(file.id)}
    catch(e){if(!unreadable(e))throw e;const count=(failures.get(file.id)?.count||0)+1;failures.set(file.id,{count,reason:e.message});if(count<3)throw e;
     // A damaged copy, or one from a newer app version, must not block every other change. Its sender's next full checkpoint covers it.
     skipped.set(file.id,{reason:e.message,at:Date.now()});failures.delete(file.id);continue}
-   diagnostic.stage('hash');// A new device downloads several full copies that mostly repeat the same records. Keep one copy of each identical record:
-// the duplicates multiplied the memory and time of the merge that follows.
-for(const r of records){const key=r.id+'\n'+JSON.stringify(r.versions.map(v=>v.clock));if(!remoteKeys.has(key)){remoteKeys.add(key);remote.push(r)}}cloudHashes.push(await recordRevision(records));known.add(file.id);for(const covered of snapshot.auto.coveredFiles||[]){known.add(covered);skipped.delete(covered)}
+   diagnostic.stage('hash');// A device catching up downloads several full copies, newest first, that mostly repeat or predate what it already has. Keep a record only when one of
+// its versions is newer than, or concurrent with, every version already kept for that Board. Older copies held whole Boards in memory for nothing,
+// and the page ran out of memory while they piled up. Merging would drop the same versions later.
+for(const r of records){const kept=remoteClocks.get(r.id)||[],clocks=r.versions.map(v=>SilverlightAuto.clockJoin(v.clock));if(kept.length&&clocks.every(c=>kept.some(k=>SilverlightAuto.dominates(k,c))))continue;remote.push(r);remoteClocks.set(r.id,[...kept,...clocks])}cloudHashes.push(await recordRevision(records));known.add(file.id);for(const covered of snapshot.auto.coveredFiles||[]){known.add(covered);skipped.delete(covered)}
    // Drop this copy before downloading the next one; a suspended loop otherwise keeps the last copy alive.
    snapshot=records=null;}
   
@@ -231,11 +232,11 @@ if(next.cloudOnly&&cloudHashes.length>1)cloudHashes.push(await recordRevision(ne
   const changedRemote=remote.length&&!meta.bootstrap&&!next.deferred&&!next.missing?.length&&!next.conflicts?.length?[...new Set(remote.map(r=>r.id))]:null;
   const localOnly=!remote.length&&!next.deferred&&!next.missing?.length&&!next.conflicts?.length;
 // The downloaded records are merged into next by now; release them before projection and observation need the memory.
-remote.length=0;remoteKeys.clear();let projected=localOnly?{workspace:current,missing:[],conflicts:[]}:changedRemote?await projectChanged(next,current,changedRemote):await crdt.projection(next.records,current);let incoming=null;
+remote.length=0;remoteClocks.clear();let projected=localOnly?{workspace:current,missing:[],conflicts:[]}:changedRemote?await projectChanged(next,current,changedRemote):await crdt.projection(next.records,current);let incoming=null;
   const protectedIds=app.protectedBoards?.()||[];next.deferred=false;
   if(!projected.missing.length){core.workspace(projected.workspace);incoming=projected.workspace;
    for(const id of protectedIds){const local=current.boards.find(b=>b.id===id),remote=incoming.boards.find(b=>b.id===id);if(SilverlightAssets.fingerprint(local||null)!==SilverlightAssets.fingerprint(remote||null)){next.deferred=true;incoming.boards=incoming.boards.filter(b=>b.id!==id);if(local)incoming.boards.push(local)}}
-   if(!localOnly)next=changedRemote?await observeChanged(next,incoming,protectedIds,changedRemote):await crdt.observed(next,incoming,protectedIds)}
+   if(!localOnly)next=changedRemote?await observeChanged(next,incoming,protectedIds,changedRemote):{...next,seen:await crdt.observedSeen(next,incoming,protectedIds)}}
   next.missing=projected.missing;next.conflicts=projected.conflicts;
   if(!available()){waitForWorkspace();return}
   await persist(next,incoming&&!sameBoards(current.boards,incoming.boards)?incoming:null,expected);projected=incoming=null;
@@ -315,7 +316,7 @@ async function resolveBoard(id,index,all=false,reference=false,reviewed=JSON.str
   feedback('Saving every version to Local recovery…');
   const expected=state();let next=await crdt.capture(meta,app.getState());if(JSON.stringify(next.records.find(r=>r.id===id))!==reviewed)throw Error('BOARD changed locally during review. Go Back and reopen Review conflicts before choosing.');// Keeping one version discards the rest, so the recovery copy holds every version as a Board.
   const recovery=reference||all?null:(await crdt.projection((await crdt.resolve(next,id,0,true)).records,app.getState())).workspace;
-  next=reference?await crdt.recoverReference(next,id):await crdt.resolve(next,id,index,all);const projected=await crdt.projection(next.records,app.getState());if(projected.missing.length)throw Error('This choice would leave a BOARD STICKY pointing to a missing BOARD. Keep that BOARD, or remove its links first.');core.workspace(projected.workspace);next=await crdt.observed(next,projected.workspace);next.conflicts=projected.conflicts;next.missing=[];await persist(next,projected.workspace,expected,true,recovery);recordDigest=null;app.close();schedule(0);
+  next=reference?await crdt.recoverReference(next,id):await crdt.resolve(next,id,index,all);const projected=await crdt.projection(next.records,app.getState());if(projected.missing.length)throw Error('This choice would leave a BOARD STICKY pointing to a missing BOARD. Keep that BOARD, or remove its links first.');core.workspace(projected.workspace);next={...next,seen:await crdt.observedSeen(next,projected.workspace)};next.conflicts=projected.conflicts;next.missing=[];await persist(next,projected.workspace,expected,true,recovery);recordDigest=null;app.close();schedule(0);
  }catch(e){feedback('Could not resolve: '+e.message);status('Needs attention',e.message)}finally{if(acquired)running=false;resolving=false;buttons.forEach(b=>b.disabled=false);schedule(0)}
 }
 function preview(html){const doc=new DOMParser().parseFromString(String(html),'text/html');doc.querySelectorAll('script,style').forEach(el=>el.remove());doc.querySelectorAll('p,div,li,br').forEach(el=>el.append(' '));return (doc.body.textContent||'').replace(/\s+/g,' ').trim().slice(0,180)}
