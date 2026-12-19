@@ -34,5 +34,9 @@ function create({now=()=>performance.now(),wall=()=>Date.now(),storage,render=()
   events:events.map(clean)}}
  return {begin,stage,finish,tick,snapshot,report};
 }
-const api={create,category,STAGES};if(typeof module!=='undefined')module.exports=api;else root.SilverlightSyncDiagnostics=api;
+// Android's own record: device memory now, plus why the page stopped the last few times (a crash, or Android reclaiming it) and its memory warnings. Numbers only.
+function android(raw){const num=(v,max=1e9)=>Number.isFinite(v)&&v>=0&&v<=max?Math.round(v):undefined,pick=(o,keys)=>{const out={};for(const [k,max]of keys){const v=typeof o?.[k]==='boolean'?o[k]:num(o?.[k],max);if(v!==undefined)out[k]=v}return out},times=v=>num(v,4e12);
+ const memory=[['totalMemMB',1e6],['availMemMB',1e6],['thresholdMB',1e6],['memoryClassMB',1e5],['largeMemoryClassMB',1e5],['lowMemory']];
+ return {...pick(raw,memory),exits:(Array.isArray(raw?.exits)?raw.exits:[]).slice(-10).map(e=>({...pick(e,[['crashed'],['priority',9],['availMemMB',1e6],['lowMemory'],['lastTrim',100]]),...(times(e?.at)?{at:new Date(times(e.at)).toISOString()}:{}),...(times(e?.lastTrimAt)?{lastTrimAt:new Date(times(e.lastTrimAt)).toISOString()}:{})})),trims:(Array.isArray(raw?.trims)?raw.trims:[]).slice(-10).map(t=>({...pick(t,[['level',100],['availMemMB',1e6]]),...(times(t?.at)?{at:new Date(times(t.at)).toISOString()}:{})}))}}
+const api={create,category,STAGES,android};if(typeof module!=='undefined')module.exports=api;else root.SilverlightSyncDiagnostics=api;
 })(globalThis);

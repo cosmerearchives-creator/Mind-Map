@@ -74,6 +74,7 @@ public class MainActivity extends Activity {
                 // If Android still reclaims the page (for example when memory runs out), rebuild it instead of closing the app.
                 // Sync resumes from its saved checkpoints.
                 if (view != webView) return true;
+                PageHealth.exit(MainActivity.this, detail.didCrash(), detail.rendererPriorityAtExit());
                 if (view.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) view.getParent()).removeView(view);
                 webView = null;
                 view.destroy();
@@ -139,6 +140,10 @@ public class MainActivity extends Activity {
                 (view, message, origin, mainFrame, proxy) -> {
                     if (!mainFrame || !"https://appassets.androidplatform.net".equals(origin.toString())) return;
                     String report = message.getData();
+                    if ("native-status".equals(report)) {
+                        try { proxy.postMessage("native-status:" + PageHealth.status(this)); } catch (RuntimeException ignored) { }
+                        return;
+                    }
                     if (report != null) syncDiagnosticSave.begin(report, status -> {
                         try { proxy.postMessage(status); } catch (RuntimeException ignored) { /* WebView may have closed. */ }
                     });
@@ -323,6 +328,10 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (webView != null) webView.evaluateJavascript("window.dispatchEvent(new Event('silverlight-resume'))", null);
+    }
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        PageHealth.trim(this, level);
     }
     @Override protected void onDestroy() {
         startAfterNotificationPermission = null;

@@ -60,6 +60,8 @@ public class SyncDiagnosticSaveTest {
                     JSONObject report = new JSONObject(new String(input.readAllBytes(), StandardCharsets.UTF_8));
                     assertEquals("silverlight-sync-diagnostics-v1", report.getString("format"));
                     assertNotNull(report.getJSONArray("events"));
+                    assertTrue("Android memory status is included", report.getJSONObject("android").getInt("totalMemMB") > 0);
+                    assertNotNull(report.getJSONObject("android").getJSONArray("exits"));
                 }
             }
             assertNotNull(picker.get());

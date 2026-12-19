@@ -69,7 +69,11 @@ function diagnosticFeedback(text,busy){
  if(status)status.textContent=text;
  if(button)button.disabled=busy;
 }
+// Android keeps a short record of why the page last stopped (crash or out of memory) and of the device's memory. Older apps never answer.
+let nativeStatusReply=null;
+function nativeStatus(){if(!diagnosticBridge||!/Android/i.test(navigator.userAgent))return Promise.resolve(null);return new Promise(resolve=>{const done=value=>{if(nativeStatusReply===done)nativeStatusReply=null;clearTimeout(timer);resolve(value)},timer=setTimeout(()=>done(null),1500);nativeStatusReply=done;try{diagnosticBridge.postMessage('native-status')}catch{done(null)}})}
 if(diagnosticBridge)diagnosticBridge.onmessage=({data})=>{
+ if(typeof data==='string'&&data.startsWith('native-status:')){let value=null;try{value=JSON.parse(data.slice(14))}catch{}nativeStatusReply?.(value);return}
  if(!diagnosticSaving)return;
  switch(data){
   case 'writing': diagnosticFeedback('Writing diagnostic report…',true);break;
@@ -85,7 +89,7 @@ async function downloadDiagnostics(){
  diagnosticFeedback('Preparing diagnostic report…',true);
  try{
   await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
-  const json=JSON.stringify(diagnostic.report(),null,2);
+  const android=await nativeStatus(),json=JSON.stringify({...diagnostic.report(),...(android?{android:SilverlightSyncDiagnostics.android(android)}:{})},null,2);
   if(diagnosticBridge){
    diagnosticFeedback('Waiting for save location…',true);
    diagnosticBridge.postMessage(json);
