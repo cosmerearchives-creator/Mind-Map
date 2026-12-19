@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
+@org.junit.FixMethodOrder(org.junit.runners.MethodSorters.NAME_ASCENDING)
 @SdkSuppress(minSdkVersion = 29)
 public class SyncDiagnosticSaveTest {
     @Test public void exportsToSelectedDocumentsAndHandlesCancellationAndWriteFailure() throws Exception {
@@ -94,6 +95,9 @@ public class SyncDiagnosticSaveTest {
             Thread.sleep(2000);
             assertFalse("rotation must not rebuild the activity", activity.isDestroyed());
             assertEquals(JSONObject.quote("kept"), evaluate(activity, "window.rotationMarker"));
+            // Leave the emulator upright before the next test starts.
+            long end = System.currentTimeMillis() + 10000;
+            while (activity.getResources().getConfiguration().orientation != android.content.res.Configuration.ORIENTATION_PORTRAIT && System.currentTimeMillis() < end) Thread.sleep(100);
         } finally {
             instrumentation.runOnMainSync(() -> {
                 activity.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
