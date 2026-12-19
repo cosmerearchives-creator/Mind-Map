@@ -28,6 +28,6 @@ for(let i=0;i<5;i++){k.begin();k.stage('hash');t+=31000;k.finish()}assert.equal(
 console.log('PASS: last three long sync runs and page restarts kept across restarts.')}
 
 {let t=1.7e12;const m=new Map(),st={getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,v)};let d=D.create({now:()=>0,wall:()=>t,storage:st});
-d.backlog([{own:true,platform:'android',createdAt:t-72e5},{own:false,platform:'BOARD-CANARY',createdAt:t-36e5*30}],120,80);d.begin();d.finish();
+d.backlog([{own:true,platform:'Android',createdAt:t-72e5},{own:false,platform:'BOARD-CANARY',createdAt:t-36e5*30}],120,80);d.begin();d.finish();
 d=D.create({now:()=>0,wall:()=>t,storage:st});const b=d.report().backlog;assert.deepEqual([b.files,b.own,b.listed,b.known,b.oldestHours,b.newestHours],[2,1,120,80,30,2]);assert.deepEqual(b.platforms,{android:1,other:1});assert.ok(!JSON.stringify(d.report()).includes('CANARY'));
 console.log('PASS: download backlog (own vs other devices, age) kept across restarts.')}
