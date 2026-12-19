@@ -126,6 +126,8 @@ public class SyncDiagnosticSaveTest {
             while (System.currentTimeMillis() < end) {
                 try (InputStream input = resolver.openInputStream(destination)) {
                     saved = input == null ? "" : new String(input.readAllBytes(), StandardCharsets.UTF_8);
+                } catch (java.io.FileNotFoundException notWrittenYet) {
+                    saved = ""; // MediaStore creates the file on its first write.
                 }
                 if (report.equals(saved)) break;
                 Thread.sleep(100);
