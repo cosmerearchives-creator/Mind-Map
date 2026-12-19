@@ -8,8 +8,8 @@ android {
   minSdk 26
   targetSdk 35
   testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
-  versionCode 1800011
-  versionName '0.18.11'
+  versionCode 1800012
+  versionName '0.18.12'
  }
  signingConfigs {
   release {

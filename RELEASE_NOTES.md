@@ -1,3 +1,11 @@
+# Archives of Arcanum 0.18.12 — smoother editing with live sync
+
+- Live sync no longer re-reads the whole workspace several times for each edit, so typing and dragging stay smooth while changes upload.
+- Changes arriving from another device no longer load every Board into memory.
+- Undo uses far less memory on large workspaces, and saving after an edit does work only for the Boards that changed.
+- When nothing is happening, live sync checks Google Drive less often (down to every 15 seconds after five quiet minutes). Editing or returning to the app checks again right away.
+- Removed the old "Review proposed board edits" button; the Board assistant replaces it.
+
 # Archives of Arcanum 0.18.11 — lighter first sync on phones
 
 - A new device's first sync of a large workspace uses less memory in its final steps, where phones could run out of memory and restart the sync.

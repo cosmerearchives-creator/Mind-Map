@@ -1,7 +1,7 @@
 window.installAutoSync=function(app,transport){
 'use strict';
 const core=SilverlightSync,crdt=new Proxy(SilverlightAuto,{get(target,key){return ['join','capture','verify','observed','envelope','merge','projection','resolve','recoverReference'].includes(key)?(...values)=>SilverlightTasks.run('auto',{method:key,values},e=>diagnostic.stage(Object.hasOwn(SilverlightSyncDiagnostics.STAGES,e.phase)?e.phase:e.phase==='images'?'images':(Object.hasOwn(SilverlightSyncDiagnostics.STAGES,key)?key:'worker'),e)):target[key]}});
-let meta=null,running=false,retry=3000,label='Live sync is off',message='',started=false,generation=1,cleanGeneration=0,recordDigest=null,retryUntil=0,lastRepair=0,newest=0,lastChecked=0,changeCursor='',cursorDataset='',capturedGeneration=-1,sessionCache=null,sessionAt=0;const dirtyBoards=new Map();
+let meta=null,running=false,retry=3000,label='Live sync is off',message='',started=false,generation=1,cleanGeneration=0,recordDigest=null,retryUntil=0,lastRepair=0,newest=0,lastChecked=0,changeCursor='',cursorDataset='',capturedGeneration=-1,sessionCache=null,sessionAt=0;const dirtyBoards=new Map(),uncommitted=new Map();let uncommittedFull=false,activeAt=Date.now();
 // Unreadable cloud copies, kept in memory so an updated app reads them again after restart.
 const skipped=new Map(),failures=new Map();
 const unreadable=e=>!backgroundSync?.stop&&(e instanceof SyntaxError||/Unsupported automatic sync|Damaged|Invalid|checksum|mismatch|is not a verified|Unsupported|Reconstructed|missing\.|corrupt/i.test(e?.message||''))&&!/HTTP|timed out|session|sign-in|account|still running|network|offline/i.test(e?.message||'');let fullCapture=true,lastEditAt=Date.now();
@@ -105,7 +105,11 @@ function transferProgress(e){const stages={preparing:'preparing',images:'images'
 const LIVE_POLL=1500,EDIT_DELAY=300,REPAIR_INTERVAL=60000,OVERLAP=120000;
 const DEFERRED=/^(Workspace changed; retrying sync|Incoming sync is waiting|Sync is waiting for the backup)/,OFFLINE=/Unable to resolve host|UnknownHost|No such host|Failed to connect|network is unreachable|NameResolution/i;
 let authRetryAt=0;const scheduler=SilverlightLiveScheduler.create(cycle);
-const clone=x=>SilverlightAssets.clone(x),state=()=>SilverlightAssets.syncFingerprint(app.getState());
+const clone=x=>SilverlightAssets.clone(x),state=()=>app.revision?app.revision():SilverlightAssets.syncFingerprint(app.getState());
+// Unsent work keeps the fast poll. A quiet workspace checks Drive less often; any edit, focus or incoming copy restores it.
+function idleDelay(){const quiet=Date.now()-Math.max(lastEditAt,activeAt);return quiet<60000?LIVE_POLL:quiet<300000?5000:15000}
+// Unchanged Boards keep their object identity through a sparse projection, so only replaced ones need comparing.
+const sameBoards=(a,b)=>a===b||(a.length===b.length&&a.every((x,i)=>x===b[i]||SilverlightAssets.fingerprint(x)===SilverlightAssets.fingerprint(b[i])));
 function status(value,details=''){label=value;message=details;const el=document.querySelector('#autoStatus');if(el)el.textContent=value+(details?' · '+details:'');const last=document.querySelector('#autoLastSynced');if(last)last.textContent=meta?.lastSynced?'Last synced: '+new Date(meta.lastSynced).toLocaleString():'Not synced yet';const button=document.querySelector('#driveSync');button.title=value+(details?' · '+details:'');button.setAttribute('aria-label',button.title);button.dataset.state=value;const kind=/Needs|Retry|failed|error/i.test(value)?'error':/^Synced/.test(value)?'synced':/Offline/.test(value)?'offline':value==='Syncing'?'syncing':/Pending/.test(value)?'pending':'off';button.dataset.syncKind=kind;button.textContent=({error:'⚠',synced:'✓',offline:'☁×',syncing:'↻',pending:'◷',off:'☁'})[kind]}
 // A hidden app normally stops polling. Unsent edits and a first sync may still finish briefly.
 let flushHiddenUntil=0;
@@ -117,10 +121,10 @@ const hasUnsent=()=>!!meta?.enabled&&(generation!==cleanGeneration||!!meta.boots
 function schedule(delay=EDIT_DELAY){if(meta?.enabled&&(document.visibilityState!=='hidden'||canRunHidden()))scheduler.request(Math.max(delay,retryUntil-Date.now()))}
 function changed(ids){generation++;lastEditAt=Date.now();arm();if(Array.isArray(ids)){for(const id of ids)dirtyBoards.set(id,generation)}else fullCapture=true;if(meta?.enabled){status('Pending','Live sync · waiting to send saved changes');schedule()}}
 function settled(){if(meta.missing?.length||meta.conflicts?.length)status('Needs attention','Conflicting BOARD versions are preserved; open the cloud menu');else if(skipped.size)status('Needs attention',skipped.size+' cloud '+(skipped.size===1?'copy':'copies')+' from another device could not be read. Update this app on every device; other changes keep syncing.');else status('Synced','Live · '+new Date(lastChecked||meta.lastSynced||Date.now()).toLocaleTimeString())}
-function wake(){retryUntil=0;lastRepair=0;schedule(0)}
+function wake(){retryUntil=0;lastRepair=0;activeAt=Date.now();schedule(0)}
 function markPoll(files,repair){lastChecked=Date.now();if(repair)lastRepair=Date.now();for(const file of files){const created=Date.parse(file.createdTime);if(Number.isFinite(created))newest=Math.max(newest,created)}}
 
-async function persist(next,w=null,expected=state(),allowReview=false,recoveryState=null){checkBackground();diagnostic.stage('saving');SilverlightAssets.intern(next);await app.writeSync(w,next,expected,allowReview,allowReview?clone(meta):null,recoveryState);next=SilverlightAssets.resolveReferences(next);delete next.__resumeDigest;meta=next;}
+async function persist(next,w=null,expected=state(),allowReview=false,recoveryState=null){checkBackground();diagnostic.stage('saving');SilverlightAssets.intern(next);await app.writeSync(w,next,expected,allowReview,allowReview?clone(meta):null,recoveryState);next=SilverlightAssets.resolveReferences(next);delete next.__resumeDigest;meta=next;uncommitted.clear();uncommittedFull=false;}
 // Causal clocks identify verified record content; this local digest does not change wire checksums.
 const recordClocks=records=>Object.fromEntries(records.map(r=>[r.id,JSON.stringify(r.versions.map(v=>v.clock))]));
 const recordRevision=records=>core.revision(recordClocks(records));
@@ -154,8 +158,9 @@ async function compactIfQuiet(){
 async function captureSaved(base,current){
  if(base.bootstrap||capturedGeneration===generation)return clone(base);
  const stamp=generation,ids=fullCapture?undefined:[...dirtyBoards.keys()];
- const result=await crdt.capture(base,current,ids);capturedGeneration=stamp;fullCapture=false;
- for(const [id,at]of dirtyBoards)if(at<=stamp)dirtyBoards.delete(id);
+ const result=await crdt.capture(base,current,ids);capturedGeneration=stamp;if(fullCapture)uncommittedFull=true;fullCapture=false;
+ // Until the capture is persisted, a deferral can return these Boards to the dirty set instead of forcing a full capture.
+ for(const [id,at]of dirtyBoards)if(at<=stamp){uncommitted.set(id,Math.max(at,uncommitted.get(id)||0));dirtyBoards.delete(id)}
  return result;
 }
 async function mergeChanged(records,remote){const ids=new Set(remote.map(r=>r.id)),merged=await crdt.merge(records.filter(r=>ids.has(r.id)),remote);return [...records.filter(r=>!ids.has(r.id)),...merged].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0)}
@@ -192,11 +197,11 @@ async function cycle(){
   const files=(repair||!delta?await transport.list({...args,...(!repair&&newest?{after:new Date(Math.max(0,newest-OVERLAP)).toISOString()}:{})}):delta.files).filter(f=>f.appProperties?.protocol==='auto-v1'&&f.appProperties?.dataset===meta.dataset);
   const acceptCursor=()=>{if(delta?.cursor)changeCursor=delta.cursor};
   checkBackground();
-  const knownFiles=new Set(meta.files),unseen=files.filter(f=>!knownFiles.has(f.id)&&!skipped.has(f.id));if(!unseen.length&&generation===cleanGeneration&&recordDigest&&meta.published===recordDigest&&!meta.deferred){await compactIfQuiet();checkBackground();acceptCursor();markPoll(files,repair);settled();if(backgroundSync?.active&&generation===cleanGeneration)endBackground();schedule(generation!==cleanGeneration?EDIT_DELAY:LIVE_POLL);return}
+  const knownFiles=new Set(meta.files),unseen=files.filter(f=>!knownFiles.has(f.id)&&!skipped.has(f.id));if(!unseen.length&&generation===cleanGeneration&&recordDigest&&meta.published===recordDigest&&!meta.deferred){await compactIfQuiet();checkBackground();acceptCursor();markPoll(files,repair);settled();if(backgroundSync?.active&&generation===cleanGeneration)endBackground();schedule(generation!==cleanGeneration?EDIT_DELAY:idleDelay());return}
   diagnostic.begin();status('Syncing','Live sync · checking saved changes');
   // Persist local clocks before waiting on remote downloads. With no downloads,
   // the pre-upload transaction below can save those clocks once.
-  if(unseen.length){
+  if(unseen.length){activeAt=Date.now();
    diagnostic.stage('capture');
    const current=clone(app.getState()),expected=state(),captured=await captureSaved(meta,current);
    await persist(captured,null,expected);
@@ -218,7 +223,7 @@ for(const r of records){const key=r.id+'\n'+JSON.stringify(r.versions.map(v=>v.c
   diagnostic.stage('capture');
   const current=clone(app.getState());let expected=state(),next=await captureSaved(meta,current);if(next.bootstrap){const stamp=generation;next=await crdt.join(next,current,remote);delete next.bootstrap;
 // A joining device that adds nothing of its own now holds exactly the merged cloud records, so its first cycle need not re-upload them.
-if(next.cloudOnly&&cloudHashes.length>1)cloudHashes.push(await recordRevision(next.records));delete next.cloudOnly;capturedGeneration=stamp;fullCapture=false;for(const [id,at]of dirtyBoards)if(at<=stamp)dirtyBoards.delete(id)}else if(remote.length)next.records=await mergeChanged(next.records,remote);next.files=[...known];
+if(next.cloudOnly&&cloudHashes.length>1)cloudHashes.push(await recordRevision(next.records));delete next.cloudOnly;capturedGeneration=stamp;if(fullCapture)uncommittedFull=true;fullCapture=false;for(const [id,at]of dirtyBoards)if(at<=stamp){uncommitted.set(id,Math.max(at,uncommitted.get(id)||0));dirtyBoards.delete(id)}}else if(remote.length)next.records=await mergeChanged(next.records,remote);next.files=[...known];
   const changedRemote=remote.length&&!meta.bootstrap&&!next.deferred&&!next.missing?.length&&!next.conflicts?.length?[...new Set(remote.map(r=>r.id))]:null;
   const localOnly=!remote.length&&!next.deferred&&!next.missing?.length&&!next.conflicts?.length;
 // The downloaded records are merged into next by now; release them before projection and observation need the memory.
@@ -229,7 +234,7 @@ remote.length=0;remoteKeys.clear();let projected=localOnly?{workspace:current,mi
    if(!localOnly)next=changedRemote?await observeChanged(next,incoming,protectedIds,changedRemote):await crdt.observed(next,incoming,protectedIds)}
   next.missing=projected.missing;next.conflicts=projected.conflicts;
   if(!available()){waitForWorkspace();return}
-  await persist(next,incoming&&SilverlightAssets.fingerprint(current.boards)!==SilverlightAssets.fingerprint(incoming.boards)?incoming:null,expected);projected=incoming=null;
+  await persist(next,incoming&&!sameBoards(current.boards,incoming.boards)?incoming:null,expected);projected=incoming=null;
   diagnostic.stage('hash');const digestGeneration=capturedGeneration,digest=await recordRevision(meta.records);
   if(cloudHashes.includes(digest)&&(meta.published!==digest||!meta.publishedRecords)){
    // A verified remote snapshot matches every local record clock. Seed the
@@ -252,9 +257,12 @@ remote.length=0;remoteKeys.clear();let projected=localOnly?{workspace:current,mi
   if(backgroundSync?.active&&!pending)endBackground();
   if(!pending)flushHiddenUntil=0;
   arm();
-  schedule(pending?EDIT_DELAY:LIVE_POLL);
+  schedule(pending?EDIT_DELAY:idleDelay());
  }catch(error){
-  sessionCache=null;capturedGeneration=-1;fullCapture=true;
+  // A deferral (edits during sync) keeps incremental tracking and the session. Other failures recapture everything.
+  const deferral=!backgroundSync?.stop&&DEFERRED.test(error?.message||'');capturedGeneration=-1;
+  if(deferral){for(const [id,at]of uncommitted)dirtyBoards.set(id,Math.max(at,dirtyBoards.get(id)||0));if(uncommittedFull)fullCapture=true}else{sessionCache=null;fullCapture=true}
+  uncommitted.clear();uncommittedFull=false;
   const stopped=backgroundSync?.stop;
   diagnostic.begin();
   if(stopped){
@@ -335,5 +343,5 @@ function decorate(){const dialog=document.querySelector('#modalRoot .modal');if(
 }
 async function start(){if(started)return;started=true;try{meta=await app.readSync();if(meta?.version!==1)meta=null;if(meta?.enabled){const stamp=generation;let resumed=null;try{resumed=await app.resumeSync?.(meta)}catch{}if(resumed&&generation===stamp){if(!meta.publishedRecords)meta.publishedRecords=recordClocks(meta.records);recordDigest=resumed;capturedGeneration=generation;cleanGeneration=generation;fullCapture=false}status('Pending',resumed?'Checking for cloud changes':'Starting live sync');schedule(0);arm()}}catch(e){status('Needs attention',e.message)}}
 window.addEventListener('online',wake);window.addEventListener('offline',()=>{if(meta?.enabled)status('Offline','Changes stay saved on this device')});window.addEventListener('focus',wake);window.addEventListener('silverlight-resume',wake);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){flushHiddenUntil=0;wake();return}if(canRunHidden())return;if(hasUnsent()){flushHiddenUntil=Date.now()+120000;schedule(0)}else scheduler.cancel()});
-return {start,changed,pause,decorate,wake:()=>{retryUntil=0;schedule(0)},isRunning:()=>running};
+return {start,changed,pause,decorate,wake:()=>{retryUntil=0;activeAt=Date.now();schedule(0)},isRunning:()=>running};
 };
