@@ -69,6 +69,8 @@ function projection(records,current){
  return {workspace:{...copy({...current,boards:[]}),boards},conflicts,missing};
 }
 // Only seen is rebuilt, so the records are shared rather than deep-copied: a full copy of a large workspace ran phones out of memory.
+// Callers only need the new seen list. Returning it alone saves copying every record's history back from the worker.
+async function observedSeen(meta,w,protectedIds=[]){return (await observed({records:meta.records,seen:meta.seen},w,protectedIds)).seen}
 async function observed(meta,w,protectedIds=[]){const blocked=new Set(protectedIds),next={...meta,seen:(meta.seen||[]).map(copy)},boards=new Map(w.boards.map(b=>[b.id,b])),old=new Map(next.seen.map(x=>[x.id,x]));next.seen=[];for(const r of next.records){if(blocked.has(r.id)&&old.has(r.id)){next.seen.push(copy(old.get(r.id)));continue}const board=boards.get(r.id)||null,shape=semantic(board),hash=await core.revision(shape),v=r.versions.find(x=>equal(semantic(x.board),shape)),combined=materialize(r.versions);next.seen.push({id:r.id,hash,clock:(equal(semantic(combined?.board||null),shape)?combined?.clock:null)||v?.clock||old.get(r.id)?.clock||[]})}return next}
 async function join(meta,w,remote){
  const next=await capture(meta,w),projected=projection(remote,w),boards=new Map(projected.workspace.boards.map(b=>[b.id,b]));
@@ -157,5 +159,5 @@ async function verify(snapshot,dataset,contentVerified=false){
 if(!contentVerified&&await core.revision({workspace:snapshot.workspace,auto:snapshot.auto})!==snapshot.revision)throw Error('Automatic snapshot checksum mismatch. Local data was not replaced.');
  return merge(snapshot.auto.records,[]);
 }
-const api={FORMAT,semantic,same,clockJoin,dominates,normalize,materialize,merge,empty,capture,projection,observed,join,resolve,differences,recoverReference,linkedBoardIds,envelope,verify};if(typeof module!=='undefined')module.exports=api;else root.SilverlightAuto=api;
+const api={FORMAT,semantic,same,clockJoin,dominates,normalize,materialize,merge,empty,capture,projection,observed,observedSeen,join,resolve,differences,recoverReference,linkedBoardIds,envelope,verify};if(typeof module!=='undefined')module.exports=api;else root.SilverlightAuto=api;
 })(globalThis);
