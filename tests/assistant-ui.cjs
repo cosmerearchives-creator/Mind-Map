@@ -3,9 +3,9 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict');
 const page=await browser.newPage({viewport:{width:1400,height:1000}}),errors=[],seen=[];page.on('pageerror',e=>errors.push(e.message));
 // Mock provider endpoints: search, propose the furious/angry passages, then finish.
 function handler(provider){let step=0;return async route=>{const req=route.request(),body=JSON.parse(req.postData()),h=req.headers();seen.push({provider,headers:h,body});step++;
- const last=body.messages.at(-1),prior=provider==='claude'?(Array.isArray(last.content)?JSON.parse(last.content[0].content):null):(last.role==='tool'?JSON.parse(last.content):null);
- const tool=(name,input)=>provider==='claude'?{content:[{type:'tool_use',id:'t'+step,name,input}],stop_reason:'tool_use'}:{choices:[{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[{id:'t'+step,type:'function',function:{name,arguments:JSON.stringify(input)}}]}}]};
- const done=text=>provider==='claude'?{content:[{type:'text',text}],stop_reason:'end_turn'}:{choices:[{finish_reason:'stop',message:{role:'assistant',content:text}}]};
+ const last=(body.messages||body.input).at(-1),prior=provider==='claude'?(Array.isArray(last.content)?JSON.parse(last.content[0].content):null):(last.type==='function_call_output'?JSON.parse(last.output):null);
+ const tool=(name,input)=>provider==='claude'?{content:[{type:'tool_use',id:'t'+step,name,input}],stop_reason:'tool_use'}:{status:'completed',output:[{type:'function_call',id:'fc'+step,call_id:'t'+step,name,arguments:JSON.stringify(input)}]};
+ const done=text=>provider==='claude'?{content:[{type:'text',text}],stop_reason:'end_turn'}:{status:'completed',output:[{type:'message',role:'assistant',content:[{type:'output_text',text}]}]};
  let out;if(step%3===1)out=tool('search_text',{query:'Kaladin'});else if(step%3===2)out=tool('propose_board',{title:'Angry Kaladin ('+provider+')',summary:'Where his temper shows.',sections:[{heading:'Anger',items:prior.results.filter(r=>/furious|swore/.test(r.text)).map(r=>({ref:r.ref,note:'Angry'}))}]});else out=done('I included 2 passages and left out the calm one.');
  await route.fulfill({status:200,contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:JSON.stringify(out)})}}
 await page.route('https://api.anthropic.com/**',handler('claude'));await page.route('https://api.openai.com/**',handler('openai'));
@@ -27,11 +27,11 @@ await page.locator('#assistantKey').fill('sk-ant-test');await page.locator('#ass
 await page.locator('#assistantProposal h3').waitFor();assert.equal(await page.locator('[data-assistant-item]').count(),2);assert.match(await page.locator('#assistantLog').innerText(),/Searching for Kaladin…[\s\S]*left out the calm one/);
 assert.equal(seen[0].headers['x-api-key'],'sk-ant-test');assert.equal(seen[0].headers['anthropic-dangerous-direct-browser-access'],'true');assert.equal(seen[0].body.model,'claude-opus-5-5');
 assert.equal(await page.evaluate(()=>localStorage.getItem('arcanum-assistant-keys')),'{}','key not stored unless asked');
-await page.locator('#assistantCreate').click();await page.locator('[data-card]').first().waitFor();assert.equal(await page.locator('.goToSource').count(),2);const text=await page.locator('#canvas').innerText();assert.match(text,/Angry Kaladin \(claude\)/);assert.match(text,/proposed by Claude \(Anthropic\)/);
+await page.locator('#assistantCreate').click();await page.locator('[data-card]').first().waitFor();assert.equal(await page.locator('.goToSource').count(),2);const text=await page.locator('#canvas').innerText();assert.match(text,/Angry Kaladin \(claude\)/);assert.match(text,/Made by Claude \(Anthropic\)/);assert.ok(seen[0].body.tools.some(t=>t.name==='web_search'),'web search on by default');
 // ChatGPT: switch provider, remember key, uncheck one passage.
-await page.evaluate(()=>document.querySelector('#home')?.click());await page.locator('.assistantOpen').click();await page.locator('#assistantProvider').selectOption('openai');assert.equal(await page.locator('#assistantModel').inputValue(),'gpt-5');
+await page.evaluate(()=>document.querySelector('#home')?.click());await page.locator('.assistantOpen').click();await page.locator('#assistantProvider').selectOption('openai');assert.equal(await page.locator('#assistantModel').inputValue(),'gpt-6.3-astra');
 await page.locator('#assistantKey').fill('sk-openai');await page.locator('#assistantRemember').check();await page.locator('#assistantPrompt').fill('Kaladin angry');await page.locator('#assistantSend').click();await page.locator('#assistantProposal h3',{hasText:'openai'}).waitFor();
-const o=seen.find(s=>s.provider==='openai');assert.equal(o.headers.authorization,'Bearer sk-openai');assert.equal(o.body.messages[0].role,'system');
+const o=seen.find(s=>s.provider==='openai');assert.equal(o.headers.authorization,'Bearer sk-openai');assert.match(o.body.instructions,/CARD GUIDE/);assert.ok(o.body.tools.some(t=>t.type==='web_search'));
 assert.equal(JSON.parse(await page.evaluate(()=>localStorage.getItem('arcanum-assistant-keys'))).openai,'sk-openai');
 await page.locator('[data-assistant-item]').first().uncheck();await page.locator('#assistantCreate').click();await page.locator('[data-card]').first().waitFor();await page.waitForFunction(()=>/Angry Kaladin \(openai\)/.test(document.querySelector('#canvas')?.innerText||''));assert.equal(await page.locator('.goToSource').count(),1);
 // The key never enters the saved workspace.

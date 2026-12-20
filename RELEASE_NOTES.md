@@ -1,3 +1,11 @@
+# Archives of Arcanum 0.18.13 — Board assistant builds any kind of Board
+
+- The Board assistant can now build much more than lists of quotes: profile pages, family trees, tables, checklists, links, web images, mind maps and sub-boards, laid out tidily for you.
+- Your books are optional. Choose "No books" to build a Board about anything, and let the AI use the web and its own knowledge. Every card is tagged From your sources, From the web, or AI knowledge, so outside information is never mixed up with real quotes.
+- Works in both ways of using the assistant: your Claude or ChatGPT app (copy and paste), or an API key. With an API key, Claude and ChatGPT can search the web themselves; searches are billed by the provider.
+- New optional "About my books" field tells the assistant what you are working with. Left blank, the assistant no longer assumes any particular series.
+- ChatGPT API keys now use GPT-6.3 Astra or GPT-6.2 Sol.
+
 # Archives of Arcanum 0.18.12 — smoother editing with live sync
 
 - Live sync no longer re-reads the whole workspace several times for each edit, so typing and dragging stay smooth while changes upload.
