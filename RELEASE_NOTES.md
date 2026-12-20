@@ -1,3 +1,14 @@
+# Archives of Arcanum 0.18.14 — Person view for Family Trees and steadier sync on Android
+
+- Family Trees now open in Person view: one person in the middle, with parents above, siblings and partners beside them, and children below. Select anyone to move the focus to them.
+- Add a parent, partner, sibling or child in one step from the dashed + boxes, either as a new name or someone already in the tree. A new child can be shared with a partner in the same step.
+- Siblings are worked out from shared parents and labelled as full or half siblings. A profile panel groups each person's relatives, with search and a Recent trail to jump between people.
+- The previous diagram is still there as Whole tree, now with pinch zoom. On phones, cards stack at full width and the add sheet docks to the bottom.
+- On Android, rotating the screen no longer restarts the app.
+- A device catching up on many changes now merges and saves in steps, using less memory, so phones no longer run out of memory and restart the sync. A restart picks up from the last saved step.
+- Saving sync diagnostics on Android works reliably and no longer produces an empty or cut-short file. Diagnostics now include the last few long sync runs, recent app restarts and memory warnings.
+- Find to Board and the Board assistant load the first time you open them, so the app starts with less to load.
+
 # Archives of Arcanum 0.18.13 — Board assistant builds any kind of Board
 
 - The Board assistant can now build much more than lists of quotes: profile pages, family trees, tables, checklists, links, web images, mind maps and sub-boards, laid out tidily for you.
