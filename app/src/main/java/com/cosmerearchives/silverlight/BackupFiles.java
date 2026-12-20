@@ -65,7 +65,7 @@ final class BackupFiles {
     }
     void result(int code,Intent data) {
         JavaScriptReplyProxy proxy=beginReply; String id=beginId; beginReply=null; beginId=null;
-        if (proxy==null) return;
+        if (proxy==null) { discardEmpty(code,data); return; }
         try {
             if (code!=Activity.RESULT_OK || data==null || data.getData()==null) throw new IOException("Backup cancelled.");
             Uri candidate=data.getData();
@@ -74,6 +74,14 @@ final class BackupFiles {
             }
             destination=candidate; temporary=File.createTempFile("archives-backup-",".partial",activity.getCacheDir()); output=new FileOutputStream(temporary); interrupted=false;token=UUID.randomUUID().toString();activity.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); respond(proxy,id,new JSONObject().put("token",token),null);
         } catch (Exception e) { cleanup(); respond(proxy,id,null,e.getMessage()); }
+    }
+    /** The page that asked for this file is gone (the app was rebuilt while the picker was open). Remove the empty file the picker created. */
+    private void discardEmpty(int code,Intent data){
+        if(code!=Activity.RESULT_OK||data==null||data.getData()==null)return;
+        Uri created=data.getData();
+        try(android.database.Cursor info=activity.getContentResolver().query(created,new String[]{android.provider.OpenableColumns.SIZE},null,null,null)){
+            if(info!=null&&info.moveToFirst()&&!info.isNull(0)&&info.getLong(0)==0)DocumentsContract.deleteDocument(activity.getContentResolver(),created);
+        }catch(Exception ignored){}
     }
     private void pulse(JavaScriptReplyProxy proxy,String id,String stage,long bytes){long now=android.os.SystemClock.elapsedRealtime();if(bytes!=0&&now-progressAt<500)return;progressAt=now;long total=temporary == null ? 0 : temporary.length();activity.runOnUiThread(()->{if(closed)return;try{proxy.postMessage(new JSONObject().put("channel","arcanum-backup").put("id",id).put("progress",new JSONObject().put("stage",stage).put("bytes",bytes).put("total",total)).toString());}catch(Exception ignored){}});}
     private void respond(JavaScriptReplyProxy proxy,String id,JSONObject result,String error) { activity.runOnUiThread(()->{if(closed)return;try{JSONObject r=new JSONObject().put("channel","arcanum-backup").put("id",id);if(error!=null)r.put("error",error);else r.put("result",result);proxy.postMessage(r.toString());}catch(Exception ignored){}}); }
