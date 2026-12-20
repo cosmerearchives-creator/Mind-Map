@@ -6,6 +6,7 @@
 window.installAssistant = function (app) {
   'use strict';
   const A = ArcanumAssistant, L = SilverlightCodexLibrary, C = SilverlightCodex, esc = app.esc;
+  const B = new Proxy({}, { get: (_, k) => window.ArcanumBoardSpec[k] });
   const read = b => SilverlightAssets.inspectBoard(b);
   const PREFS = 'arcanum-assistant', KEYS = 'arcanum-assistant-keys', PACKET = 'arcanum-assistant-packet';
   const load = name => { try { return JSON.parse(localStorage.getItem(name) || '{}') || {}; } catch { return {}; } };
@@ -48,6 +49,7 @@ window.installAssistant = function (app) {
     const host = $('#assistantProposal'), p = currentProposal();
     if (!host) return;
     if (!p) { host.hidden = true; host.innerHTML = ''; return; }
+    if (p.kind === 'spec') return renderSpec(host, p);
     if (!selected || selected.proposal !== p) selected = { proposal: p, keep: new Set(p.sections.flatMap((s, i) => s.items.map((_, j) => i + ':' + j))) };
     host.hidden = false;
     host.innerHTML = '<h3>' + esc(p.title) + '</h3>' + (p.summary ? '<p>' + esc(p.summary) + '</p>' : '') +
@@ -66,9 +68,10 @@ window.installAssistant = function (app) {
     return A.PROVIDERS[provider].models.map(([id, label]) => '<option value="' + esc(id) + '"' + (id === chosen ? ' selected' : '') + '>' + esc(label) + '</option>').join('');
   }
   function planScopes() {
-    return [{ id: 'all', title: 'All Codex books and attached documents' }, ...books().map(b => ({ id: b.id, title: 'Codex · ' + b.title })), { id: 'docs', title: 'Attached documents only' }];
+    return [{ id: 'all', title: 'All Codex books and attached documents' }, ...books().map(b => ({ id: b.id, title: 'Codex · ' + b.title })), { id: 'docs', title: 'Attached documents only' }, { id: 'none', title: 'No books (web and AI knowledge only)' }];
   }
   function planSources(scope) {
+    if (scope === 'none') return [];
     if (scope === 'docs') return docSources();
     if (scope === 'all') return sources();
     return A.codexSources(books().filter(b => b.id === scope), C);
@@ -88,7 +91,8 @@ window.installAssistant = function (app) {
       '<p class="pdfStat">Leave blank and the assistant assumes nothing about your books. Anything you write here is sent with each request.</p>' +
       '<label>Attach documents (.txt, .md)<input class="field" id="assistantFiles" type="file" multiple accept=".txt,.md,.markdown,text/plain,text/markdown"></label><p class="pdfStat" id="assistantSources"></p>' +
       '<div id="assistantPlan"' + (mode() === 'plan' ? '' : ' hidden') + '>' +
-      '<label>What should the Board show?<textarea class="field" id="planRequest" rows="3" placeholder="Every scene where Kaladin is angry, grouped by chapter."></textarea></label>' +
+      '<label>What should the Board show?<textarea class="field" id="planRequest" rows="3" placeholder="A profile page for Kaladin, or every scene where he is angry."></textarea></label>' +
+      '<label style="display:block;margin:4px 0 8px"><input type="checkbox" id="planWeb"' + (prefs.web === false ? '' : ' checked') + '> Let the AI use the web and its own knowledge (marked on each card)</label>' +
       '<label>Search in<select class="field" id="planScope">' + planScopes().map(s => '<option value="' + esc(s.id) + '">' + esc(s.title) + '</option>').join('') + '</select></label>' +
       '<label>Only paragraphs that mention (recommended for whole books)<input class="field" id="planFilter" placeholder="Kaladin, Kal" autocomplete="off"></label>' +
       '<label style="display:block;margin:4px 0 8px"><input type="checkbox" id="planWhole" checked> Whole words only</label>' +
@@ -123,6 +127,7 @@ window.installAssistant = function (app) {
       $('#assistantKeyLink').href = A.PROVIDERS[p].keyUrl; $('#assistantRemember').checked = !!load(KEYS)[p];
     };
     $('#assistantModel').onchange = () => { prefs.models = { ...(prefs.models || {}), [$('#assistantProvider').value]: $('#assistantModel').value }; savePrefs(); };
+    $('#planWeb').onchange = () => { prefs.web = $('#planWeb').checked; savePrefs(); };
     $('#assistantContext').oninput = () => { prefs.context = $('#assistantContext').value; savePrefs(); };
     $('#assistantFiles').onchange = async () => {
       for (const file of $('#assistantFiles').files) {
@@ -153,7 +158,7 @@ window.installAssistant = function (app) {
 
   function prepare() {
     try {
-      const pk = A.packet(planSources($('#planScope').value), $('#planRequest').value, { context: prefs.context || '', filter: $('#planFilter').value, whole: $('#planWhole').checked });
+      const pk = A.packet(planSources($('#planScope').value), $('#planRequest').value, { web: $('#planWeb').checked, context: prefs.context || '', filter: $('#planFilter').value, whole: $('#planWhole').checked });
       plan = { packet: pk, manifest: pk.manifest, proposal: null, message: '' }; selected = null;
       localStorage.setItem(PACKET, JSON.stringify(pk.manifest));
       const words = Math.round(pk.stats.chars / 5.7), long = pk.stats.tokens > 150000;
@@ -195,6 +200,7 @@ window.installAssistant = function (app) {
       if (!manifest) throw Error('Prepare a request first, then paste the reply to it.');
       const r = A.fromReply(A.parseReply($('#planReply').value), manifest, sources());
       plan.proposal = r.proposal; plan.manifest = manifest; lastRequest = manifest.request; selected = null;
+      if (r.proposal.kind === 'spec') { setPlanStatus('Found ' + r.proposal.count + ' card' + (r.proposal.count === 1 ? '' : 's') + '.' + (r.warnings.length ? ' Left out or changed: ' + r.warnings.slice(0, 6).join(' ') + (r.warnings.length > 6 ? ' …and ' + (r.warnings.length - 6) + ' more.' : '') : ''), false); renderProposal(); syncButtons(false); return; }
       setPlanStatus('Found ' + r.proposal.count + ' passage' + (r.proposal.count === 1 ? '' : 's') + '.' + (r.unknown.length ? ' Skipped ' + r.unknown.length + ' ref' + (r.unknown.length === 1 ? '' : 's') + ' that were not in the request.' : '') + (r.missing.length ? ' Missing sources: ' + r.missing.join(', ') + '.' : ''));
       renderProposal(); syncButtons(false);
     } catch (e) { setPlanStatus(e.message, true); }
@@ -222,8 +228,49 @@ window.installAssistant = function (app) {
     }
   }
 
+  const TYPE_LABEL = { note: 'Note', quote: 'Quote', link: 'Link', image: 'Image', tasks: 'Checklist', table: 'Table', family_tree: 'Family tree', board: 'Sub-board' };
+  function renderSpec(host, p) {
+    const items = B.review(p.spec);
+    if (!selected || selected.proposal !== p) selected = { proposal: p, keep: new Set(items.map(i => i.key)) };
+    host.hidden = false;
+    host.innerHTML = '<h3>' + esc(p.title) + '</h3>' + (p.summary ? '<p>' + esc(p.summary) + '</p>' : '') + '<p class="pdfStat">Layout: ' + esc(p.spec.layout) + '</p>' +
+      items.map(i => '<label class="pdfPage" style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" data-assistant-item="' + esc(i.key) + '"' + (selected.keep.has(i.key) ? ' checked' : '') + '><span><strong>' + esc(TYPE_LABEL[i.type] || i.type) + '</strong> · ' + esc(i.label) + (i.sub ? ' (' + i.sub + ' cards)' : '') + '<br><small>' + esc(B.SOURCES[i.source].badge) + '</small></span></label>').join('') +
+      '<p class="pdfStat">Nothing is created until you press Create board. Uncheck cards you don\'t want.</p>';
+    host.querySelectorAll('[data-assistant-item]').forEach(box => box.onchange = () => { box.checked ? selected.keep.add(box.dataset.assistantItem) : selected.keep.delete(box.dataset.assistantItem); });
+  }
+  // Best effort: a web image becomes an Image Sticky when the site allows downloading it; otherwise it stays a link card.
+  async function fetchImages(boardIds) {
+    for (const id of boardIds) {
+      const board = app.state().boards.find(b => b.id === id); if (!board) continue;
+      for (const c of board.cards.filter(c => c.pendingImage)) {
+        const url = c.pendingImage.url;
+        try {
+          const response = await fetch(url, { mode: 'cors', credentials: 'omit', referrerPolicy: 'no-referrer' });
+          const blob = await response.blob();
+          if (!response.ok || !/^image\/(png|jpeg|webp|gif)$/.test(blob.type) || blob.size > 8 * 1024 * 1024) throw Error('not an image');
+          const data = await new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(blob); });
+          const size = await new Promise((resolve, reject) => { const im = new Image(); im.onload = () => resolve({ w: im.naturalWidth, h: im.naturalHeight }); im.onerror = reject; im.src = data; });
+          const scale = Math.min(c.width / size.w, c.height / size.h), w = Math.round(size.w * scale), h = Math.round(size.h * scale);
+          app.mutate(() => { const live = app.state().boards.find(b => b.id === id)?.cards.find(x => x.id === c.id); if (!live) return; const keep = { id: live.id, x: live.x, y: live.y, tags: live.tags }; for (const k of Object.keys(live)) delete live[k]; Object.assign(live, keep, { kind: 'image', sizeMode: 'manual', title: c.title, body: c.body, imageData: data, imageMode: 'raw', width: w, height: h, imageWidth: w, imageHeight: h, imageOffsetX: 0, imageOffsetY: 0, keepAspect: true }); board.updated = Date.now(); });
+        } catch { app.mutate(() => { const live = app.state().boards.find(b => b.id === id)?.cards.find(x => x.id === c.id); if (live) delete live.pendingImage; }); }
+      }
+    }
+  }
+
   function create() {
     const p = currentProposal(); if (!p) return;
+    if (p.kind === 'spec') {
+      const kept = B.review(p.spec).filter(i => selected?.keep.has(i.key)).length;
+      if (!kept) { alert('Select at least one card.'); return; }
+      const by = mode() === 'plan' ? 'your Claude or ChatGPT app' : A.PROVIDERS[conv?.provider]?.label || 'the assistant';
+      const legend = '<p><em>Made by ' + esc(by) + ' for: ' + esc(String(lastRequest).slice(0, 200)) + '</em></p><p><small>' + 'Each card is tagged with where it came from: ' + Object.values(B.SOURCES).map(s => esc(s.tag)).join(', ') + '.' + '</small></p>';
+      const { board, boards } = B.build(p.spec, { keep: k => selected.keep.has(k), headerHtml: legend, meta: { request: String(lastRequest).slice(0, 500) } });
+      app.mutate(() => app.state().boards.push(...boards));
+      if (mode() === 'plan') { plan.proposal = null; selected = null; }
+      app.close(); app.navigate(board.id);
+      fetchImages(boards.map(b => b.id));
+      return;
+    }
     const sections = p.sections.map((s, i) => ({ ...s, items: s.items.filter((_, j) => selected?.keep.has(i + ':' + j)) })).filter(s => s.items.length);
     const count = sections.reduce((n, s) => n + s.items.length, 0);
     if (!count) { alert('Select at least one passage.'); return; }

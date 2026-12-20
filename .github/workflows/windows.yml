@@ -83,7 +83,7 @@ jobs:
       - name: Verify Codex assets are packaged
         shell: pwsh
         run: |
-          foreach ($file in @('mirrors-core.js','matching-tags.js','canvas-first.js','prerelease-ui.js','smart-regions.js','board-embed-core.js','board-embed-viewer.js','board-embed.js','project-tags.js','desktop-create.js','desktop-image-drop.js','tab-editors.js','family-tree-core.js','family-tree.js','family-tree.css','canvas-documents-core.js','canvas-documents.js','codex-sources.js','canvas-documents.css','codex-library-core.js','codex-library.js','codex-colors.js','smooth-wheel.js','codex-artwork.js','context-menus.js','codex.css','codex.js','codex-core.js','codex-import.js','codex-pdf.js','find-board-core.js','find-board.js','assistant-core.js','assistant.js','vendor/pdfjs/pdf.js','vendor/pdfjs/pdf.worker.js')) {
+          foreach ($file in @('mirrors-core.js','matching-tags.js','canvas-first.js','prerelease-ui.js','smart-regions.js','board-embed-core.js','board-embed-viewer.js','board-embed.js','project-tags.js','desktop-create.js','desktop-image-drop.js','tab-editors.js','family-tree-core.js','family-tree.js','family-tree.css','canvas-documents-core.js','canvas-documents.js','codex-sources.js','canvas-documents.css','codex-library-core.js','codex-library.js','codex-colors.js','smooth-wheel.js','codex-artwork.js','context-menus.js','codex.css','codex.js','codex-core.js','codex-import.js','codex-pdf.js','find-board-core.js','find-board.js','assistant-core.js','board-spec-core.js','assistant.js','vendor/pdfjs/pdf.js','vendor/pdfjs/pdf.worker.js')) {
             if (!(Test-Path "windows/publish/web/$file")) { throw "Missing packaged Codex asset: $file" }
           }
       - name: Install Inno Setup
