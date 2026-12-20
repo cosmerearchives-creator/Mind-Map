@@ -32,7 +32,7 @@
     'Card types ("type") and their fields:',
     '- heading: "text". Starts a new section; cards after it belong to it until the next heading.',
     '- note: "title" (optional), "text". Plain text; a blank line starts a new paragraph, lines starting "- " become bullets, **double stars** make bold.',
-    '- quote: "ref" (a paragraph ref from SOURCES, like S1-12), "note" (optional). The app fills in the exact text and a link back to the book. Only use refs that appear in SOURCES.',
+    '- quote: "ref" (a paragraph ref you were given, like S1-12 or p3), "note" (optional). The app fills in the exact text and a link back to the book. Only use refs you were given.',
     '- link: "title", "url", "text" (optional). A web page.',
     '- image: "url" (a direct https image address), "title" (optional). The app tries to download it; if it cannot, it shows a link instead.',
     '- tasks: "title", "items": [{"text": "...", "done": false}].',
@@ -132,7 +132,7 @@
       if (!from || !to || from === to) { warnings.push('A line from ' + str(l?.from, 40) + ' to ' + str(l?.to, 40) + ' was left out: unknown card id.'); continue; }
       lines.push({ from, to, label: str(l.label, 120) });
     }
-    if (!cards.length) throw Error('The reply has no cards the app can use.' + (warnings.length ? ' ' + warnings.slice(0, 3).join(' ') : ''));
+    if (!cards.some(c => c.type !== 'heading')) throw Error('The reply has no cards the app can use.' + (warnings.length ? ' ' + warnings.slice(0, 3).join(' ') : ''));
     return { title: str(reply.title, 100) || 'Assistant board', summary: str(reply.summary, 600), layout, cards, lines, warnings };
   }
 

@@ -31,7 +31,16 @@ await page.waitForFunction(()=>document.querySelectorAll('#canvas img.importedIm
 const text=await page.locator('#canvas').innerText();
 for(const t of ['District 12','Quick facts','Bow and arrow','Early life','Hunts in the woods','From the web','AI knowledge','Read book one','The Games','Mockingjay pin'])assert.ok(text.includes(t),'shows '+t);
 assert.ok(await page.locator('[data-card]').count()>=11);
-await page.getByText('The Games',{exact:false}).last().dblclick().catch(()=>{});
+// API-key mode with Claude: no books, a web search, then a profile proposal with a family tree.
+let call=0,sent=[];await page.route('https://api.anthropic.com/**',async route=>{const body=JSON.parse(route.request().postData());sent.push(body);call++;
+ const out=call===1?{content:[{type:'server_tool_use',id:'s1',name:'web_search',input:{query:'Katniss Everdeen family'}},{type:'web_search_tool_result',tool_use_id:'s1',content:[]},{type:'tool_use',id:'t1',name:'propose_board',input:{title:'Katniss (API)',layout:'profile',cards:[{type:'family_tree',area:'side',title:'Everdeens',people:[{id:'k',name:'Katniss'},{id:'p',name:'Prim'}],relationships:[{from:'k',to:'p',type:'chosen',label:'sister'}],source:{kind:'web',url:'https://example.com/k'}},{type:'heading',text:'About'},{type:'note',text:'Archer.',source:{kind:'ai'}}]}}],stop_reason:'tool_use'}:{content:[{type:'text',text:'Built a profile with her family.'}],stop_reason:'end_turn'};
+ await route.fulfill({status:200,contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:JSON.stringify(out)})});
+await page.evaluate(()=>document.querySelector('#home')?.click());await page.locator('.assistantOpen').click();await page.locator('input[name=assistantMode][value=api]').check();
+await page.locator('#planScope').selectOption('none');await page.locator('#assistantKey').fill('sk-ant-test');await page.locator('#assistantPrompt').fill('Profile page for Katniss');await page.locator('#assistantSend').click();
+await page.locator('#assistantProposal h3',{hasText:'Katniss (API)'}).waitFor();assert.match(await page.locator('#assistantLog').innerText(),/Searching the web for Katniss Everdeen family…[\s\S]*Built a profile/);
+assert.ok(sent[0].tools.some(t=>t.type==='web_search_20250305'));assert.match(sent[0].system,/CARD GUIDE/);assert.match(await page.locator('#assistantNotice').innerText(),/Web searches are billed/);
+await page.locator('#assistantCreate').click();await page.waitForFunction(()=>/Katniss \(API\)/.test(document.querySelector('#canvas')?.innerText||''));
+const apiText=await page.locator('#canvas').innerText();assert.match(apiText,/Made by Claude \(Anthropic\)/);assert.match(apiText,/Everdeens/);assert.match(apiText,/From the web/);
 assert.deepEqual(errors,[]);
-console.log('PASS: chat-app assistant builds a profile Board with no books: image downloaded (blocked one stays a link), table, family tree, notes, link, checklist, sub-board, source badges.');
+console.log('PASS: chat-app and API-key (Claude with web search) assistants build profile Boards with no books: image downloaded (blocked one stays a link), table, family tree, notes, link, checklist, sub-board, source badges.');
 }finally{await browser.close();server.close()}})().catch(e=>{console.error(e);process.exit(1)});

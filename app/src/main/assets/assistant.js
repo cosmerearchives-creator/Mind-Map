@@ -11,7 +11,7 @@ window.installAssistant = function (app) {
   const PREFS = 'arcanum-assistant', KEYS = 'arcanum-assistant-keys', PACKET = 'arcanum-assistant-packet';
   const load = name => { try { return JSON.parse(localStorage.getItem(name) || '{}') || {}; } catch { return {}; } };
   const prefs = load(PREFS), sessionKeys = {};
-  let documents = [], conv = null, convSig = '', log = [], lastRequest = '', controller = null, selected = null;
+  let scopeValue = 'all', documents = [], conv = null, convSig = '', log = [], lastRequest = '', controller = null, selected = null;
   let plan = { packet: null, manifest: load(PACKET).id ? load(PACKET) : null, proposal: null, message: '' };
 
   function books() {
@@ -36,6 +36,7 @@ window.installAssistant = function (app) {
     if (s.kind === 'tool' && s.name === 'list_sources') return 'Looking at your books and documents…';
     if (s.kind === 'tool' && s.name === 'propose_board') return 'Preparing a Board proposal…';
     if (s.kind === 'result' && s.name === 'search_text') return s.output.total + ' matching paragraph' + (s.output.total === 1 ? '' : 's') + '.';
+    if (s.kind === 'web') return 'Searching the web for ' + s.query + '…';
     if (s.kind === 'note') return s.text;
     return '';
   }
@@ -90,10 +91,10 @@ window.installAssistant = function (app) {
       '<label>About my books (optional)<input class="field" id="assistantContext" maxlength="' + A.CONTEXT_MAX + '" autocomplete="off" placeholder="For example: Brandon Sanderson\'s Cosmere novels" value="' + esc(prefs.context || '') + '"></label>' +
       '<p class="pdfStat">Leave blank and the assistant assumes nothing about your books. Anything you write here is sent with each request.</p>' +
       '<label>Attach documents (.txt, .md)<input class="field" id="assistantFiles" type="file" multiple accept=".txt,.md,.markdown,text/plain,text/markdown"></label><p class="pdfStat" id="assistantSources"></p>' +
+      '<label>Search in<select class="field" id="planScope">' + planScopes().map(s => '<option value="' + esc(s.id) + '">' + esc(s.title) + '</option>').join('') + '</select></label>' +
+      '<label style="display:block;margin:4px 0 8px"><input type="checkbox" id="planWeb"' + (prefs.web === false ? '' : ' checked') + '> Let the AI use the web and its own knowledge (marked on each card)</label>' +
       '<div id="assistantPlan"' + (mode() === 'plan' ? '' : ' hidden') + '>' +
       '<label>What should the Board show?<textarea class="field" id="planRequest" rows="3" placeholder="A profile page for Kaladin, or every scene where he is angry."></textarea></label>' +
-      '<label style="display:block;margin:4px 0 8px"><input type="checkbox" id="planWeb"' + (prefs.web === false ? '' : ' checked') + '> Let the AI use the web and its own knowledge (marked on each card)</label>' +
-      '<label>Search in<select class="field" id="planScope">' + planScopes().map(s => '<option value="' + esc(s.id) + '">' + esc(s.title) + '</option>').join('') + '</select></label>' +
       '<label>Only paragraphs that mention (recommended for whole books)<input class="field" id="planFilter" placeholder="Kaladin, Kal" autocomplete="off"></label>' +
       '<label style="display:block;margin:4px 0 8px"><input type="checkbox" id="planWhole" checked> Whole words only</label>' +
       '<p><button class="outline" id="planPrepare">1. Prepare request</button></p><p class="pdfStat" id="planStatus" role="status"></p>' +
@@ -108,13 +109,13 @@ window.installAssistant = function (app) {
       '<label>API key <a id="assistantKeyLink" target="_blank" rel="noopener noreferrer" href="' + esc(A.PROVIDERS[provider].keyUrl) + '">Get a key</a><input class="field" id="assistantKey" type="password" autocomplete="off" placeholder="' + esc(A.PROVIDERS[provider].keyHint) + '" value="' + esc(keyFor(provider)) + '"></label>' +
       '<label style="display:block;margin:4px 0 10px"><input type="checkbox" id="assistantRemember"' + (load(KEYS)[provider] ? ' checked' : '') + '> Remember this key on this device (never synced or backed up)</label>' +
       '<div id="assistantLog" class="assistantLog" style="max-height:30vh;overflow:auto;display:grid;gap:6px;margin:8px 0"></div>' +
-      '<label>What should the Board show?<textarea class="field" id="assistantPrompt" rows="3" placeholder="Make a board of every scene where Kaladin is angry in The Way of Kings, grouped by chapter."></textarea></label>' +
+      '<label>What should the Board show?<textarea class="field" id="assistantPrompt" rows="3" placeholder="A profile page for Kaladin, or every scene where he is angry in The Way of Kings."></textarea></label>' +
       '</div>' +
       '<div class="pdfNotice" id="assistantNotice"></div>' +
       '<div id="assistantProposal" hidden></div></div>',
       '<button class="outline" id="assistantClose">Close</button><button class="outline" id="assistantNew">Start over</button><button class="outline" id="assistantStop" hidden>Stop</button><button class="outline" id="assistantSend"' + (mode() === 'api' ? '' : ' hidden') + '>Send</button><button class="primary" id="assistantCreate" disabled>Create board</button>');
     const describeSources = () => { const b = books(); $('#assistantSources').textContent = 'Available: ' + b.length + ' Codex book' + (b.length === 1 ? '' : 's') + (documents.length ? ' and ' + documents.map(d => d.name).join(', ') : '') + '.'; };
-    const notice = () => { $('#assistantNotice').textContent = mode() === 'plan' ? 'You choose what to paste into your chat app. Nothing changes in your workspace until you approve the Board.' : 'Your request and the passages the assistant reads are sent to the provider you choose, using your key and billed to your account. Your workspace is never uploaded as a whole and nothing changes until you approve.'; };
+    const notice = () => { $('#assistantNotice').textContent = mode() === 'plan' ? 'You choose what to paste into your chat app. Nothing changes in your workspace until you approve the Board.' : 'Your request and the passages the assistant reads are sent to the provider you choose, using your key and billed to your account.' + ($('#planWeb').checked ? ' Web searches are billed by the provider on top of normal use.' : '') + ' Your workspace is never uploaded as a whole and nothing changes until you approve.'; };
     describeSources(); notice(); renderLog(); renderProposal(); syncButtons(false);
     if (plan.message) setPlanStatus(plan.message);
     if (plan.packet) $('#planOut').hidden = false;
@@ -127,7 +128,8 @@ window.installAssistant = function (app) {
       $('#assistantKeyLink').href = A.PROVIDERS[p].keyUrl; $('#assistantRemember').checked = !!load(KEYS)[p];
     };
     $('#assistantModel').onchange = () => { prefs.models = { ...(prefs.models || {}), [$('#assistantProvider').value]: $('#assistantModel').value }; savePrefs(); };
-    $('#planWeb').onchange = () => { prefs.web = $('#planWeb').checked; savePrefs(); };
+    $('#planWeb').onchange = () => { prefs.web = $('#planWeb').checked; savePrefs(); notice(); };
+    $('#planScope').value = planScopes().some(s => s.id === scopeValue) ? scopeValue : 'all'; $('#planScope').onchange = () => { scopeValue = $('#planScope').value; };
     $('#assistantContext').oninput = () => { prefs.context = $('#assistantContext').value; savePrefs(); };
     $('#assistantFiles').onchange = async () => {
       for (const file of $('#assistantFiles').files) {
@@ -214,7 +216,7 @@ window.installAssistant = function (app) {
     sessionKeys[provider] = key;
     const stored = load(KEYS); if ($('#assistantRemember').checked) stored[provider] = key; else delete stored[provider]; localStorage.setItem(KEYS, JSON.stringify(stored));
     const sig = provider + '|' + model + '|' + key;
-    if (!conv || convSig !== sig) { conv = A.conversation({ provider, model, key, getSources: sources, getContext: () => prefs.context || '', onStep: s => { const t = stepText(s); if (t) { log.push({ role: 'step', text: t }); renderLog(); } } }); convSig = sig; }
+    if (!conv || convSig !== sig) { conv = A.conversation({ provider, model, key, getSources: () => planSources(scopeValue), getContext: () => prefs.context || '', getWeb: () => prefs.web !== false, onStep: s => { const t = stepText(s); if (t) { log.push({ role: 'step', text: t }); renderLog(); } } }); convSig = sig; }
     if (!lastRequest || !conv.proposal()) lastRequest = text;
     log.push({ role: 'user', text }); $('#assistantPrompt').value = ''; renderLog();
     controller = new AbortController(); syncButtons(true);
