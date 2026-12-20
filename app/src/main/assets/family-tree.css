@@ -1,1 +1,91 @@
 #modalRoot .modalBackdrop{top:var(--editor-top,106px);align-items:flex-start;padding:14px;bottom:0}#modalRoot .modal{max-height:calc(100dvh - var(--editor-top,106px) - 28px)}#modalRoot .cardEditor{max-height:calc(100dvh - var(--editor-top,106px) - 28px)!important}.familyPreview>[data-family-person]{border:1px solid #d7cddd;color:inherit;font:inherit;display:inline-block;background:#eee8f4;border-radius:8px;padding:6px;margin:3px}.familyViewport{height:min(48vh,520px);min-height:240px;position:relative;overflow:hidden;touch-action:none;background:#f6f4ef;border:1px solid #d7cddd;border-radius:12px;cursor:grab}#familyWorld{position:absolute;transform-origin:0 0}#familyLines{position:absolute;width:1px;height:1px;overflow:visible;pointer-events:none}#familyLines text{font:12px system-ui;fill:#40364e;paint-order:stroke;stroke:#f6f4ef;stroke-width:4px;stroke-linejoin:round}.familyPerson{position:absolute;width:180px;height:100px;border:1px solid #8b7d9f;border-radius:12px;background:#fff;padding:8px;overflow:hidden;user-select:none;touch-action:none}.familyPerson strong,.familyPerson small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.familyPortrait:empty{display:none}.familyPortrait img{width:44px;height:44px;object-fit:cover;border-radius:50%;float:left;margin-right:7px}.familyKey{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0;font-size:12px}.familyKey>span{border-left:4px solid;padding:4px 8px;background:#fff;border-radius:4px}
+
+/* Person view: one person at a time, relatives around them, profile beside */
+.familyModal .modalContent{position:relative}
+.familyToolbar{gap:8px}
+.familyModes{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.familyModes button{border:0;border-radius:0;margin:0}
+.familyModes button[aria-pressed="true"]{background:var(--accent);color:#fff}
+.familySearch{position:relative;flex:1 1 200px;max-width:320px;min-width:160px}
+.familyToolbar .familySearch #familySearch{margin:0;width:100%;box-sizing:border-box;padding:8px 12px}
+.familySearchResults{position:absolute;z-index:5;left:0;right:0;top:calc(100% + 4px);background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px #0002;padding:6px;display:flex;flex-direction:column;gap:4px;max-height:320px;overflow:auto}
+.familySearchResults .ftCard{width:100%}
+.familyMore{position:relative}
+.familyMore>summary{list-style:none;cursor:pointer;padding:6px 12px;border:1px solid var(--line);border-radius:10px;min-height:20px}
+.familyMore>summary::-webkit-details-marker{display:none}
+.familyMore[open]>button{display:block;width:100%;margin:4px 0}
+.familyMore[open]{background:#fff;border-radius:10px}
+.familyFocusLayout{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,330px);gap:16px;align-items:start}
+.familyStage{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:16px;display:flex;flex-direction:column;align-items:center;min-height:360px}
+.ftRecent{align-self:flex-start;font-size:13px;color:#6b6275;margin-bottom:6px}
+.ftGroup{display:flex;flex-direction:column;align-items:center;gap:6px}
+.ftGroup>h3{margin:0;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#6b6275}
+.ftCards{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+.ftStem{width:3px;height:22px;background:#8b7aa3;margin:6px 0}
+.ftMiddle{display:flex;align-items:center;justify-content:center;gap:24px;flex-wrap:wrap;width:100%}
+.ftMiddle .ftGroup{flex:1 1 160px;max-width:260px}
+.ftCard,.ftSelf{display:flex;align-items:center;gap:10px;min-height:52px;box-sizing:border-box;padding:8px 12px;background:#fff;border:1px solid #cfc6d9;border-radius:14px;color:inherit;font:inherit;text-align:left;margin:0;cursor:pointer;min-width:150px;max-width:230px}
+.ftCard:hover,.ftCard:focus-visible{border-color:var(--accent);box-shadow:0 2px 10px #66508a22}
+.ftSelf{cursor:default;border:3px solid var(--accent);box-shadow:0 8px 24px #50406e2e;padding:12px 16px;min-width:220px;max-width:300px}
+.ftSelf strong{font-size:19px}
+.ftText{display:flex;flex-direction:column;min-width:0}
+.ftText strong,.ftText small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ftText small{color:#6b6275;font-size:12px}
+.ftAvatar{flex:none;width:36px;height:36px;border-radius:50%;background:#e6dff0;color:#5b4a75;display:inline-flex;align-items:center;justify-content:center;font-weight:600;overflow:hidden}
+.ftAvatar img{width:100%;height:100%;object-fit:cover}
+.ftAvatar.ftLarge{width:52px;height:52px;font-size:20px;background:var(--accent);color:#fff}
+.ftPlaceholder{border-style:dashed}
+.ftUnknown{background:#eee;color:#777}
+.ftSlot{min-height:52px;min-width:150px;padding:8px 14px;border:2px dashed #b3a6c4;border-radius:14px;background:transparent;color:#5b4a75;font:inherit;font-weight:600;cursor:pointer;margin:0}
+.ftSlot:hover,.ftSlot:focus-visible{border-color:var(--accent);background:#efe9f6}
+.ftHint{font-size:13px;color:#6b6275;margin:10px 0 0}
+.ftLink{border:0;background:none;padding:4px 2px;margin:0;font:inherit;color:#5b4a75;font-weight:600;cursor:pointer;min-height:32px}
+.ftLink:hover{text-decoration:underline}
+.familyProfile{background:#fff;border:1px solid var(--line);border-radius:16px;padding:16px}
+.ftProfileHead{display:flex;align-items:center;gap:12px}
+.ftProfileHead h3{margin:0;font-size:20px}
+.ftProfileHead p{margin:2px 0 0;color:#6b6275;font-size:13px}
+.ftNotes{font-size:14px;line-height:1.5;color:#4a4253}
+.ftProfileActions{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.ftRelTitle{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#6b6275;margin:14px 0 4px}
+.ftRelGroup{border-top:1px solid #ece7f1;padding:6px 0}
+.ftRelHead{display:flex;justify-content:space-between;align-items:center}
+.ftRelHead h4{margin:0;font-size:14px}
+.ftRelGroup ul{list-style:none;margin:0;padding:0}
+.ftRelGroup li{display:flex;align-items:center;gap:8px}
+.ftRelGroup .ftName{flex:1;text-align:left;color:inherit;font-weight:500}
+.ftTag{font-size:11px;color:#6b6275;background:#f1edf6;border-radius:6px;padding:2px 6px;white-space:nowrap}
+.ftEdit{font-size:12px;font-weight:500}
+.ftNone{margin:2px 0 6px;font-size:13px;color:#8a8194}
+.ftOther{margin-top:8px;font-size:13px}
+.ftEmptyTree{text-align:center;padding:40px 10px}
+.familySheet{position:absolute;top:0;right:0;width:min(360px,100%);max-height:100%;overflow:auto;z-index:4}
+.ftSheet{background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:0 14px 40px #0003;padding:16px}
+.ftSheet h3{margin:0 0 4px;font-size:18px}
+.ftSheet label{display:block;margin:8px 0;font-size:13px;font-weight:600}
+.ftSheet label .field{display:block;width:100%;box-sizing:border-box;margin-top:4px;font-weight:400}
+.ftCoparents{border:0;padding:0;margin:8px 0}
+.ftCoparents legend{font-size:13px;font-weight:600}
+.ftCoparents label{font-weight:400;display:flex;gap:6px;align-items:center}
+.ftPickTitle{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#6b6275;margin:12px 0 4px}
+.ftMatches{display:flex;flex-direction:column;gap:4px;max-height:220px;overflow:auto}
+.ftMatch{display:flex;align-items:center;gap:10px;min-height:44px;border:1px solid #ece7f1;border-radius:10px;background:#faf9fb;padding:4px 10px;font:inherit;color:inherit;text-align:left;margin:0;cursor:pointer}
+.ftMatch span:not(.ftAvatar){flex:1}
+.ftMatch small{color:#6b6275}
+.ftSheetActions{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
+#ftStatus:empty,#familyStatus:empty{display:none}
+.familyPerson.familyCurrent{border:3px solid var(--accent)}
+.familyPerson.ftPlaceholder{border-style:dashed}
+@media (max-width:760px){
+ .familyFocusLayout{grid-template-columns:minmax(0,1fr)}
+ .familyStage{padding:12px}
+ .ftMiddle{flex-direction:column;gap:10px}
+ .ftMiddle .ftSelf{order:-1;width:100%;max-width:none}
+ .ftMiddle .ftGroup{max-width:none;width:100%;flex:none}
+ .ftCards{width:100%}
+ .ftCard,.ftSlot{flex:1 1 140px;max-width:none}
+ .familySearch{max-width:none;flex-basis:100%;order:5}
+ .familySheet{position:fixed;left:0;right:0;top:auto;bottom:0;width:auto;max-height:80dvh;z-index:1000}
+ .ftSheet{border-radius:20px 20px 0 0;padding:18px 18px 24px}
+ .ftSheetActions button{flex:1;min-height:48px}
+}
