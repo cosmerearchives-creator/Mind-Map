@@ -84,6 +84,8 @@ window.installAssistant = function (app) {
       radio('plan', 'Use my Claude or ChatGPT app', 'No API key. Uses the plan you already pay for: copy a request into the chat, then paste the reply back here.') +
       radio('api', 'Use an API key', 'The assistant works inside this app. Billed by Anthropic or OpenAI as API credits, separate from Pro or Plus plans.') +
       '</fieldset>' +
+      '<label>About my books (optional)<input class="field" id="assistantContext" maxlength="' + A.CONTEXT_MAX + '" autocomplete="off" placeholder="For example: Brandon Sanderson\'s Cosmere novels" value="' + esc(prefs.context || '') + '"></label>' +
+      '<p class="pdfStat">Leave blank and the assistant assumes nothing about your books. Anything you write here is sent with each request.</p>' +
       '<label>Attach documents (.txt, .md)<input class="field" id="assistantFiles" type="file" multiple accept=".txt,.md,.markdown,text/plain,text/markdown"></label><p class="pdfStat" id="assistantSources"></p>' +
       '<div id="assistantPlan"' + (mode() === 'plan' ? '' : ' hidden') + '>' +
       '<label>What should the Board show?<textarea class="field" id="planRequest" rows="3" placeholder="Every scene where Kaladin is angry, grouped by chapter."></textarea></label>' +
@@ -121,6 +123,7 @@ window.installAssistant = function (app) {
       $('#assistantKeyLink').href = A.PROVIDERS[p].keyUrl; $('#assistantRemember').checked = !!load(KEYS)[p];
     };
     $('#assistantModel').onchange = () => { prefs.models = { ...(prefs.models || {}), [$('#assistantProvider').value]: $('#assistantModel').value }; savePrefs(); };
+    $('#assistantContext').oninput = () => { prefs.context = $('#assistantContext').value; savePrefs(); };
     $('#assistantFiles').onchange = async () => {
       for (const file of $('#assistantFiles').files) {
         if (file.size > 32 * 1024 * 1024) { alert(file.name + ' is larger than 32 MiB.'); continue; }
@@ -150,7 +153,7 @@ window.installAssistant = function (app) {
 
   function prepare() {
     try {
-      const pk = A.packet(planSources($('#planScope').value), $('#planRequest').value, { filter: $('#planFilter').value, whole: $('#planWhole').checked });
+      const pk = A.packet(planSources($('#planScope').value), $('#planRequest').value, { context: prefs.context || '', filter: $('#planFilter').value, whole: $('#planWhole').checked });
       plan = { packet: pk, manifest: pk.manifest, proposal: null, message: '' }; selected = null;
       localStorage.setItem(PACKET, JSON.stringify(pk.manifest));
       const words = Math.round(pk.stats.chars / 5.7), long = pk.stats.tokens > 150000;
@@ -205,7 +208,7 @@ window.installAssistant = function (app) {
     sessionKeys[provider] = key;
     const stored = load(KEYS); if ($('#assistantRemember').checked) stored[provider] = key; else delete stored[provider]; localStorage.setItem(KEYS, JSON.stringify(stored));
     const sig = provider + '|' + model + '|' + key;
-    if (!conv || convSig !== sig) { conv = A.conversation({ provider, model, key, getSources: sources, onStep: s => { const t = stepText(s); if (t) { log.push({ role: 'step', text: t }); renderLog(); } } }); convSig = sig; }
+    if (!conv || convSig !== sig) { conv = A.conversation({ provider, model, key, getSources: sources, getContext: () => prefs.context || '', onStep: s => { const t = stepText(s); if (t) { log.push({ role: 'step', text: t }); renderLog(); } } }); convSig = sig; }
     if (!lastRequest || !conv.proposal()) lastRequest = text;
     log.push({ role: 'user', text }); $('#assistantPrompt').value = ''; renderLog();
     controller = new AbortController(); syncButtons(true);
