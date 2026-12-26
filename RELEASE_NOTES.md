@@ -1,3 +1,13 @@
+# Archives of Arcanum 0.18.15 — Simpler timelines and an Assistant column
+
+- Timelines now read top to bottom as a list of events. Press + where something belongs and type what happened. A date is optional, and an event without one stays where you put it.
+- One "When?" box takes dates the way you write them, such as 1022, about 984 to 1025, or spring 1023. An event with a year finds its own place. Anything else is shown as you typed it.
+- Move undated events, and events that share a date, earlier or later. Eras are now headings you can fold, and you can add one over a stretch of events in one step.
+- Creating a timeline only asks for a name. Units moved under More. Existing timelines open in the new list with their events, dates, eras and links kept. The sideways zoom view and its Elapsed time spacing are gone.
+- The Assistant opens as a column on the left (full width on phones), with the canvas still usable beside it. It has an API tab and a Prompts tab, which makes a prompt to copy or save and builds a Board from the response you paste back.
+- A Board made with the Assistant is nested in the Board where you pressed Assistant, clear of existing cards. From Home it stays a Home Board.
+- Board actions, Templates now includes a built-in Character profile template.
+
 # Archives of Arcanum 0.18.14 — Person view for Family Trees and steadier sync on Android
 
 - Family Trees now open in Person view: one person in the middle, with parents above, siblings and partners beside them, and children below. Select anyone to move the focus to them.
