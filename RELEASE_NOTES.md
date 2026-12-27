@@ -1,3 +1,13 @@
+# Archives of Arcanum 0.18.18 — Timelines in a side panel, with chapters and episodes
+
+- Adding a timeline no longer opens a window. Choose a new one, one you already have, or one person's part of it, and it goes straight onto the Board.
+- A timeline on the Board is see-through and shows its line and dots. Point at a dot to preview it, or click or tap it to open its box. A Sticky colour you pick still shows.
+- Click a timeline to edit it in a side panel beside the Board, or a sheet at the bottom on phones. Changes save as you go. Enlarge opens the full-size line.
+- Give events a book, a show or something else. Search for it by name to fill in its chapters, or its seasons and episodes, with names where they are available. Events then follow that order, including prologues and interludes.
+- Books in your Codex library use their own chapters. When nothing is found, say how many chapters there are and where the interludes come, or paste a list.
+- Searching sends the name you type to TVmaze for shows, or to Open Library and the Coppermind for books.
+- Existing timelines keep their events, dates, eras and links. Update every device so that shared timelines show everywhere.
+
 # Archives of Arcanum 0.18.17 — Timelines on one line, shared with character pages
 
 - Timelines now open as one horizontal line with colour-coded dots. Only the time, or the chapter, sits above each dot. Point at a dot to preview it, or click or tap it to keep its box open until you press ×.
