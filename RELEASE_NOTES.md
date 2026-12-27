@@ -1,3 +1,11 @@
+# Archives of Arcanum 0.18.16 — Clear sync conflicts
+
+- When a Board was edited in two places, the review now labels the newest version and shows the device and time of each edit.
+- Side-by-side previews mark the Stickies that were edited, added, missing or moved. They pan and zoom together, and a list below highlights the changed words.
+- Conflicts are reviewed one Board at a time, and the next one opens after you choose.
+- Boards that already combined by themselves are no longer listed as conflicts.
+- For conflicts that already exist, update every device: each one adds the edit time of its own version. A time that was not kept is shown as not recorded.
+
 # Archives of Arcanum 0.18.15 — Simpler timelines and an Assistant column
 
 - Timelines now read top to bottom as a list of events. Press + where something belongs and type what happened. A date is optional, and an event without one stays where you put it.
