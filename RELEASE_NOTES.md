@@ -1,3 +1,14 @@
+# Archives of Arcanum 0.18.17 — Timelines on one line, shared with character pages
+
+- Timelines now open as one horizontal line with colour-coded dots. Only the time, or the chapter, sits above each dot. Point at a dot to preview it, or click or tap it to keep its box open until you press ×.
+- Edit the title, notes and time right in the box. Boxes stay where you drag them, and several can be open at once. Swipe or drag to move along the line, and pinch or press + and − to zoom.
+- A timeline can count in years, or in days, hours and minutes. Type a time such as 8:40 pm or day 2, 1 am.
+- Switch between Chronology and Book / episode order. List your books or episodes in publishing order under More, and give events a chapter if you like.
+- Give each person a colour, and open their own line under the main one, lined up with the same hours.
+- A character's page can show just their part of a main timeline. Add a timeline there and choose it under Part of. Changes on either page show in both. Events for Everyone stay on the main timeline.
+- Existing timelines keep their events, dates, eras and links, and the previous list is still there as List. The + menu now has Timeline.
+- Update every device: older versions show a character's part as an empty timeline.
+
 # Archives of Arcanum 0.18.16 — Clear sync conflicts
 
 - When a Board was edited in two places, the review now labels the newest version and shows the device and time of each edit.
