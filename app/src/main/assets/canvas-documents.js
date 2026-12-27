@@ -109,7 +109,28 @@ function listView(id,modal,v){
  const list=modal.querySelector('#timelineList'),panel=modal.querySelector('#timelinePanel'),query=modal.querySelector('#timelineQuery');
  let limit=200,open=null,busy=false,keptAt=0;const pane=modal.querySelector('.tlPane');const clockish=(t,text)=>D.canClock(t)&&!!D.readSpan(text.trim().replace(/^(?:about|around|circa|≈|~)\s*/i,''));
  function gap(before,era){const b=document.createElement('button');b.type='button';b.className='timelineInsert';b.dataset.before=before||'';b.setAttribute('aria-label','Add an event here');b.innerHTML='<i aria-hidden="true">+</i><span>Add an event here</span>';b.onclick=()=>edit(null,before,era);return b}
- function row(t,e){const b=document.createElement('button');b.type='button';b.className='timelineRow'+(e.at===null?' timelineUndated':'')+(open?.event.id===e.id?' timelineSelected':'');b.dataset.eventId=e.id;b.innerHTML='<span class="timelineWhen">'+esc(v.mode==='book'?D.date(t,e):D.date(t,e)||'no date')+'</span><i aria-hidden="true"></i><span class="timelineWhat"><strong>'+esc(e.title||'Untitled')+'</strong></span>';if(e.personId)b.querySelector('i').style.background=D.color(t,e);const note=document.createElement('div');note.innerHTML=e.body?app.html(e.body):'';const text=note.textContent.trim();if(text){const small=document.createElement('small');small.textContent=text.slice(0,160);b.lastElementChild.append(small)}b.onclick=()=>edit(e.id);return b}
+ function row(t,e){const b=document.createElement('button');b.type='button';b.className='timelineRow'+(e.at===null?' timelineUndated':'')+(open?.event.id===e.id?' timelineSelected':'');b.dataset.eventId=e.id;b.innerHTML='<span class="timelineWhen">'+esc(v.mode==='book'?D.date(t,e):D.date(t,e)||'no date')+'</span><i aria-hidden="true"></i><span class="timelineWhat"><strong>'+esc(e.title||'Untitled')+'</strong></span>';if(e.personId)b.querySelector('i').style.background=D.color(t,e);b.append(grip(e.id));const note=document.createElement('div');note.innerHTML=e.body?app.html(e.body):'';const text=note.textContent.trim();if(text){const small=document.createElement('small');small.textContent=text.slice(0,160);b.querySelector('.timelineWhat').append(small)}b.onclick=()=>edit(e.id);return b}
+ /* Drag a row by its handle, or focus the handle and use the arrow keys. */
+ function grip(eventId){
+  const g=document.createElement('span');g.className='timelineGrip';g.textContent='⠿';g.tabIndex=0;g.setAttribute('role','button');g.setAttribute('aria-label','Move event. Drag, or press the up and down arrows.');
+  const rows=()=>[...list.querySelectorAll('.timelineRow[data-event-id]')],unmark=()=>list.querySelectorAll('.timelineDropBefore,.timelineDropAfter').forEach(n=>n.classList.remove('timelineDropBefore','timelineDropAfter'));
+  const say=text=>{let note=list.querySelector('.timelineMoveNote');if(!note){note=document.createElement('p');note.className='timelineMoveNote';note.setAttribute('role','status')}note.textContent=text;list.querySelector('[data-event-id="'+CSS.escape(eventId)+'"]')?.after(note)};
+  function moveTo(target,below){
+   const from=source(card(id));if(!from)return;const t=timelineOf(id),full=v.mode==='book'?D.bookOrder(t):D.order(t);
+   const rest=full.filter(e=>e.id!==eventId),at=rest.findIndex(e=>e.id===target);if(at<0)return;const before=rest[below?at+1:at]?.id||null,next=D.reorder(t,eventId,before);
+   const moved=next&&(v.mode!=='book'||D.bookOrder(next).map(e=>e.id).join()!==full.map(e=>e.id).join());
+   if(!moved){say(v.mode==='book'?'Events stay with their episode or chapter, in date order. Open the event to change either one.':'Events with different dates stay in date order. Open the event to change its date.');return}
+   const top=pane?.scrollTop;saveTimeline(id,next);paint();if(pane)pane.scrollTop=top;list.querySelector('[data-event-id="'+CSS.escape(eventId)+'"] .timelineGrip')?.focus({preventScroll:true})}
+  g.onclick=e=>{e.stopPropagation();e.preventDefault()};
+  g.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();return}const by=e.key==='ArrowUp'?-1:e.key==='ArrowDown'?1:0;if(!by)return;e.preventDefault();e.stopPropagation();const shown=rows().map(n=>n.dataset.eventId),other=shown[shown.indexOf(eventId)+by];if(other)moveTo(other,by>0)};
+  g.onpointerdown=start=>{
+   if(start.button>0||!settle())return;start.preventDefault();start.stopPropagation();g.setPointerCapture(start.pointerId);let target=null,below=false,y=start.clientY,moving=false,frame=0;
+   const mark=()=>{unmark();target=null;const others=rows().filter(n=>n.dataset.eventId!==eventId),over=others.find(n=>y<n.getBoundingClientRect().bottom)||others.at(-1);if(!over)return;const r=over.getBoundingClientRect();target=over.dataset.eventId;below=y>r.top+r.height/2;over.classList.add(below?'timelineDropAfter':'timelineDropBefore')};
+   /* Holding near the top or bottom scrolls the list. */
+   const roll=()=>{if(moving&&pane){const r=pane.getBoundingClientRect(),by=y<r.top+48?-10:y>r.bottom-48?10:0;if(by){pane.scrollTop+=by;mark()}}frame=requestAnimationFrame(roll)};roll();
+   g.onpointermove=m=>{y=m.clientY;if(!moving&&Math.abs(y-start.clientY)<5)return;moving=true;g.closest('.timelineRow').classList.add('timelineDragging');mark()};
+   g.onpointerup=g.onpointercancel=end=>{cancelAnimationFrame(frame);g.onpointermove=g.onpointerup=g.onpointercancel=null;unmark();g.closest('.timelineRow')?.classList.remove('timelineDragging');if(end.type==='pointerup'&&moving&&target)moveTo(target,below)}};
+  return g}
  function ghost(){const node=document.createElement('div');node.className='timelineRow timelineUndated timelineSelected';node.innerHTML='<span class="timelineWhen"></span><i aria-hidden="true"></i><span class="timelineWhat">New event</span>';return node}
  function paint(showId=null,scroll=true){
   const from=source(card(id));if(!from||!list.isConnected)return;

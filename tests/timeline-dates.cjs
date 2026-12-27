@@ -18,3 +18,12 @@ s.events=['S1 E1','S1 E1','S1 E2','S2 E1'].map((chapter,i)=>({id:'e'+i,title:'e'
 const [group]=D.layout(s,D.order(s),'book').groups;
 assert.deepEqual(group.parts.map(p=>[p.season,p.short]),[['Season 1','Ep 1'],['Season 1','Ep 2'],['Season 2','Ep 1']]);
 console.log('timeline seasons: ok');
+
+// Dates saved only as words, on a timeline that also numbers years, still sort; same-day events can be rearranged.
+const old=(id,label,at=null)=>({id,title:id,body:'',at,end:null,unit:'year',label,approximate:false,eraId:null,before:null,after:null});
+let r={...D.timeline(),events:[old('start','',1990),old('late','Feb. 22nd, 2022'),old('a','Feb. 20th, 2022'),old('b','Feb. 20th, 2022'),old('c','Feb. 20th, 2022')]};
+assert.deepEqual(titles(r),['start','a','b','c','late']);
+r=D.reorder(r,'c','a');assert.deepEqual(titles(r),['start','c','a','b','late']);
+r=D.reorder(r,'c','late');assert.deepEqual(titles(r),['start','a','b','c','late']);
+assert.equal(D.reorder(r,'a',null),null,'a different date cannot be passed');
+console.log('timeline rearranging: ok');
