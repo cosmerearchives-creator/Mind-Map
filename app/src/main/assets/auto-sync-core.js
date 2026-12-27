@@ -31,22 +31,38 @@ function updateCells(versions,previous,board,clock){const projected=materialize(
  for(const key of new Set([...Object.keys(before),...Object.keys(after)])){if(equal(before[key],after[key]))continue;const path=JSON.parse(key);if(path[0]==='cards'||path[0]==='connections')changedEntities.add(JSON.stringify(path.slice(0,2)));cells[key]=[{clock,present:Object.hasOwn(after,key),value:Object.hasOwn(after,key)?after[key]:null}];}
  for(const entity of changedEntities){const path=JSON.parse(entity),key=JSON.stringify([...path,'exists']);cells[key]=[{clock,present:true,value:Object.hasOwn(after,key)}];}return cells;
 }
+/* When and where a version was last edited. Shown to people choosing between versions; clocks alone decide causality. */
+const editedAt=v=>Number.isFinite(v?.edited?.at)?v.edited.at:null;
+function laterEdit(a,b){if(!a||!b)return a||b||null;const x=editedAt({edited:a})??-1,y=editedAt({edited:b})??-1;return x!==y?(x>y?a:b):compare(core.canonical(a),core.canonical(b))>=0?a:b}
+function deviceKind(ua=typeof navigator==='undefined'?'':navigator.userAgent||''){return /Android/i.test(ua)?(/Mobile/i.test(ua)?'Android phone':'Android tablet'):/Windows/i.test(ua)?'Windows PC':''}
+const boardTime=b=>Number.isFinite(b?.updated)&&b.updated>0&&b.updated<=Date.now()?b.updated:null;
 function normalize(versions){
  let result=[];
  for(const raw of versions){const v=copy(raw);v.board=semantic(v.board);if(v.previous)v.previous=semantic(v.previous);v.clock=clockJoin(v.clock);let consumed=false;
   for(let i=result.length-1;i>=0;i--){const old=result[i],newer=dominates(v.clock,old.clock),older=dominates(old.clock,v.clock);
    if(newer&&older&&!same(v.board,old.board))throw Error('Conflicting data uses the same sync revision. No data was replaced.');
-   if(older){consumed=true;break}if(newer)result.splice(i,1);
+   if(older){if(newer){const edited=laterEdit(old.edited,v.edited);if(edited)old.edited=edited}consumed=true;break}if(newer)result.splice(i,1);
   }
   if(!consumed)result.push(v);
  }
  // Equal concurrent content is a safe join, not a user-facing conflict.
- const grouped=[];for(const v of result){const match=grouped.find(x=>same(x.board,v.board));if(match){match.clock=clockJoin(match.clock,v.clock);if(match.cells&&v.cells)match.cells=cellJoin(match.cells,v.cells);if(v.previous&&(!match.previous||core.compareCanonical(v.previous,match.previous)<0))match.previous=v.previous;}else grouped.push(v)}
+ const grouped=[];for(const v of result){const match=grouped.find(x=>same(x.board,v.board));if(match){match.clock=clockJoin(match.clock,v.clock);const edited=laterEdit(match.edited,v.edited);if(edited)match.edited=edited;if(match.cells&&v.cells)match.cells=cellJoin(match.cells,v.cells);if(v.previous&&(!match.previous||core.compareCanonical(v.previous,match.previous)<0))match.previous=v.previous;}else grouped.push(v)}
  return grouped.sort((a,b)=>compare(core.canonical(a.clock),core.canonical(b.clock)));
 }
 function merge(a,b){const m=new Map();for(const record of [...a,...b])m.set(record.id,normalize([...(m.get(record.id)||[]),...record.versions]));return [...m].sort(([a],[b])=>compare(a,b)).map(([id,versions])=>({id,versions}))}
 function empty(device,dataset,account){return {version:1,device,dataset,account,enabled:false,records:[],seen:[],files:[],published:'',lastSynced:null}}
-async function capture(meta,workspace,changedIds){
+// times holds edits noticed as they happened. Otherwise the Board's own time is used, since a scan after being offline or closed runs long after the edit.
+function editTime(board,old,versions,noted){if(Number.isFinite(noted))return noted;const updated=boardTime(board);if(!old)return updated;if(!board||updated===null)return Date.now();const last=editedAt(versions.find(v=>sameClock(v.clock,old.clock)));return last===null||updated>last?updated:Date.now()}
+/* Versions saved before edit times were recorded: this device still knows when it last edited the ones it made.
+   Returns whether anything was added, so the caller can send it to the other devices. */
+function stampConflicts(meta,boards){
+ const byId=new Map(boards.map(b=>[b.id,b])),seen=new Map((meta.seen||[]).map(s=>[s.id,s.clock])),own=v=>new Map(v.clock).get(meta.device)||0;let added=false;
+ for(const id of meta.conflicts||[]){const versions=meta.records.find(r=>r.id===id)?.versions||[];
+  for(const v of versions){if(v.edited||versions.some(o=>o!==v&&own(o)>=own(v)))continue;
+   v.edited={at:v.board&&sameClock(v.clock,seen.get(id)||[])?boardTime(byId.get(id)):null,device:meta.device,on:deviceKind()};added=true}}
+ return added;
+}
+async function capture(meta,workspace,changedIds,times={}){
  core.workspace(workspace);const next=copy(meta),seen=new Map(next.seen.map(x=>[x.id,x])),boards=new Map(workspace.boards.map(b=>[b.id,b])),records=new Map(next.records.map(r=>[r.id,r]));
  for(const id of changedIds?new Set(changedIds):new Set([...boards.keys(),...seen.keys()])){
   const board=boards.get(id)||null,hash=await core.revision(semantic(board)),old=seen.get(id);
@@ -54,7 +70,7 @@ async function capture(meta,workspace,changedIds){
    if(!old&&!board)continue;
    const versions=records.get(id)?.versions||[],own=Math.max(0,...versions.map(v=>new Map(v.clock).get(next.device)||0));
    const clock=tick(clockJoin(old?.clock||[],own?[[next.device,own]]:[]),next.device),previous=versions.find(v=>old&&sameClock(v.clock,old.clock))?.board;
-   const previousBoard=old?(versions.find(v=>sameClock(v.clock,old.clock))?.board||materialize(versions)?.board):null;const v={clock,board:copy(board)};if(board)v.cells=updateCells(versions,previousBoard,board,clock);if(board===null&&(previous||previousBoard))v.previous=copy(previous||previousBoard);
+   const previousBoard=old?(versions.find(v=>sameClock(v.clock,old.clock))?.board||materialize(versions)?.board):null;const v={clock,board:copy(board),edited:{at:editTime(board,old,versions,times[id]),device:next.device,on:deviceKind()}};if(board)v.cells=updateCells(versions,previousBoard,board,clock);if(board===null&&(previous||previousBoard))v.previous=copy(previous||previousBoard);
    records.set(id,{id,versions:normalize([...versions,v])});seen.set(id,{id,hash,clock});
   }
  }
@@ -118,7 +134,7 @@ function resolve(meta,id,index,keepAll=false){
  const clock=tick(clockJoin(...record.versions.map(v=>v.clock)),next.device);
  if(keepAll)for(const v of record.versions)if(v.board&&!same(v.board,chosen.board))preserve(next,id,v);
  const previous=chosen.previous||(chosen.board===null?record.versions.find(v=>v.board)?.board:null);
- record.versions=[{clock,board:copy(chosen.board),...(previous?{previous:copy(previous)}:{})}];next.published='';return next;
+ record.versions=[{clock,board:copy(chosen.board),edited:{at:Date.now(),device:next.device,on:deviceKind()},...(previous?{previous:copy(previous)}:{})}];next.published='';return next;
 }
 function recoverReference(meta,id){const next=copy(meta),r=next.records.find(r=>r.id===id),board=r?.versions.find(v=>v.board)?.board||r?.versions.find(v=>v.previous)?.previous;if(!board)throw Error('Restore this missing BOARD from Local recovery or a manual cloud copy, then retry.');r.versions=[{clock:tick(clockJoin(...r.versions.map(v=>v.clock)),next.device),board:copy(board)}];next.published='';return next}
 // Set iteration also visits newly discovered IDs. Each Board is expanded once,
@@ -159,5 +175,5 @@ async function verify(snapshot,dataset,contentVerified=false){
 if(!contentVerified&&await core.revision({workspace:snapshot.workspace,auto:snapshot.auto})!==snapshot.revision)throw Error('Automatic snapshot checksum mismatch. Local data was not replaced.');
  return merge(snapshot.auto.records,[]);
 }
-const api={FORMAT,semantic,same,clockJoin,dominates,normalize,materialize,merge,empty,capture,projection,observed,observedSeen,join,resolve,differences,recoverReference,linkedBoardIds,envelope,verify};if(typeof module!=='undefined')module.exports=api;else root.SilverlightAuto=api;
+const api={FORMAT,semantic,same,clockJoin,dominates,normalize,materialize,merge,empty,capture,projection,observed,observedSeen,join,resolve,differences,stampConflicts,recoverReference,linkedBoardIds,envelope,verify};if(typeof module!=='undefined')module.exports=api;else root.SilverlightAuto=api;
 })(globalThis);
