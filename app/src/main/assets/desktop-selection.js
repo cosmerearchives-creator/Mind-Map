@@ -1,6 +1,6 @@
 window.installDesktopSelection=function(app){
  'use strict';let selectionFrame=0,pendingSelection=null;let selected=new Set(),active=null,drag=null,lastBlank=0,localCopy=null,desktopUsed=false,suppressClick=false,pendingCut=null,clipboardBusy=false;
- const canvas=()=>document.querySelector('#canvas:not([hidden])'),editing=e=>!!document.querySelector('#modalRoot').firstChild||e.target.closest?.('input,textarea,select,.codexReadingBox,.codexNotes')||e.target.closest?.('[contenteditable]')===document.activeElement||e.button!==1&&e.target.closest?.('.canvasSheet:has(input)');
+ const canvas=()=>document.querySelector('#canvas:not([hidden])'),editing=e=>!!document.querySelector('#modalRoot').firstChild||e.target.closest?.('input,textarea,select,.codexReadingBox,.codexNotes,.tlBox')||e.target.closest?.('[contenteditable]')===document.activeElement||e.button!==1&&e.target.closest?.('.canvasSheet:has(input)');
  function sync(){
   const board=app.board();
   if(active!==board?.id){active=board?.id;selected.clear()}
