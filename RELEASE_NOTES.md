@@ -1,3 +1,10 @@
+# Archives of Arcanum 0.18.19 — Timelines sorted by date and split by season
+
+- By book / show now names each season and episode (or chapter) once, with its events grouped under it, instead of repeating it on every dot.
+- Dates such as Feb. 19th, with no year, now sort in date order on timelines that do not also number events by year.
+- Add event and Add a person appear at both the top and bottom of their lists. Using the bottom one keeps your place.
+- Sync no longer asks you to choose when the only difference is where a Sticky sits. Every device keeps the same position, which may not be the latest move. Update every device.
+
 # Archives of Arcanum 0.18.18 — Timelines in a side panel, with chapters and episodes
 
 - Adding a timeline no longer opens a window. Choose a new one, one you already have, or one person's part of it, and it goes straight onto the Board.
