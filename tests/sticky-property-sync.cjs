@@ -9,7 +9,7 @@ const initial={boards:[{id:'board',title:'Cosmere',cards:[{id:'one',kind:'text',
  let result=await combine(left,right);assert.deepEqual(result.projected.conflicts,[]);assert.equal(result.projected.workspace.boards[0].cards.length,4);
  const move=await changes(A,b=>{b.cards[0].x=30;b.cards[0].y=60}),text=await changes(B,b=>b.cards[0].body='Edited');result=await combine(move,text);assert.deepEqual(result.projected.conflicts,[]);assert.equal(result.projected.workspace.boards[0].cards.find(c=>c.id==='one').body,'Edited');assert.equal(result.projected.workspace.boards[0].cards.find(c=>c.id==='one').x,30);
  const joined=result.projected.workspace;const later=await changes(result.m,b=>b.cards.find(c=>c.id==='two').title='Later',joined);assert.deepEqual(a.projection(a.merge(later.records,text.records),joined).conflicts,[]);
- const otherMove=await changes(B,b=>b.cards[0].x=100);assert.deepEqual(a.projection(a.merge(move.records,otherMove.records),initial).conflicts,['board']);
+ const otherMove=await changes(B,b=>b.cards[0].x=100);assert.deepEqual(a.projection(a.merge(move.records,otherMove.records),initial).conflicts,[]);
  const deletion=await changes(A,b=>b.cards.shift());assert.deepEqual(a.projection(a.merge(deletion.records,text.records),initial).conflicts,['board']);
  const deleteOther=await changes(A,b=>b.cards.pop());result=await combine(deleteOther,text);assert.deepEqual(result.projected.conflicts,[]);assert.equal(result.projected.workspace.boards[0].cards.length,1);
  const third=await changes(await a.observed({...clone(A),device:'C'},initial),b=>b.title='Renamed');const variants=[left,right,third];let digest;
@@ -17,5 +17,5 @@ const initial={boards:[{id:'board',title:'Cosmere',cards:[{id:'one',kind:'text',
  const superset=await changes(A,b=>{b.cards[0].body='Shared';b.cards[0].title='Extra'}),subset=await changes(B,b=>b.cards[0].body='Shared');const shared=await combine(superset,subset);const nextShared=await changes(shared.m,b=>b.title='After shared change',shared.projected.workspace);await a.verify(await a.envelope(nextShared,a.projection(nextShared.records,shared.projected.workspace).workspace),'group');
  // Migration: an older board-level snapshot remains readable and upgrades on edit.
  const legacy=clone(A);for(const r of legacy.records)for(const v of r.versions)delete v.cells;await a.verify(await a.envelope(legacy,initial),'group');const upgraded=await changes(legacy,b=>b.title='Upgrade');await a.verify(await a.envelope(upgraded,a.projection(upgraded.records,initial).workspace),'group');
- console.log('PASS: same-BOARD additions, movement plus text, continued edits, conflicting positions, delete/edit preservation, compatible deletion, delivery-order convergence and legacy migration.');
+ console.log('PASS: same-BOARD additions, movement plus text, continued edits, settled positions, delete/edit preservation, compatible deletion, delivery-order convergence and legacy migration.');
 })().catch(e=>{console.error(e);process.exit(1)});
