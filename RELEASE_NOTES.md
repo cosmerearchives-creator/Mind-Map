@@ -1,3 +1,8 @@
+# Archives of Arcanum 0.18.20 — Rearrange timeline events
+
+- Drag an event by its handle in the timeline panel to rearrange it, or focus the handle and use the up and down arrows. Events with different dates stay in date order.
+- A date such as Feb. 20th, 2022 that was saved as words now counts its year when sorting.
+
 # Archives of Arcanum 0.18.19 — Timelines sorted by date and split by season
 
 - By book / show now names each season and episode (or chapter) once, with its events grouped under it, instead of repeating it on every dot.
