@@ -21,7 +21,7 @@ window.SilverlightConflictReview = (() => {
     ['Layer order', ['layer']],
     ['Files', ['attachments']],
     ['Family Tree', ['familyTree', 'familyTreeDisplay']],
-    ['Timeline', ['timeline']],
+    ['Timeline', ['timeline', 'timelineLink']],
     ['Spreadsheet', ['sheet']]
   ];
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n };
