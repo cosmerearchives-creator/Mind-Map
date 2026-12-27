@@ -14,4 +14,19 @@ const removed=deletionSet(boards(all),copy.id,true);assert.equal(removed.size,3)
 const elsewhere=a.resolve({...clone(meta),device:'d2'},'root',0,true),merged=a.merge(all.records,elsewhere.records);
 assert.equal(merged.length,6,'two devices resolving the same conflict create one set of copies');
 assert.ok(merged.every(r=>r.versions.length===1),'and no new conflict');
-console.log('conflict copies: ok');
+// Edit times: recorded with each edit, never part of causality, and added later to versions made before they existed.
+(async()=>{
+ const T=1700000000000,space=(title,updated)=>({boards:[{...board('b',title),updated}],tabs:[],views:{},active:null});
+ const base=await a.capture(a.empty('d1','set','acct'),space('Start',T));assert.equal(base.records[0].versions[0].edited.at,T,'a first capture uses the Board\'s own edit time');
+ const peer=await a.observed({...a.empty('d2','set','acct'),records:base.records},space('Start'));
+ const mine=await a.capture(base,space('Mine',T+1000)),theirs=await a.capture(peer,space('Theirs',T+9000));
+ const both=a.merge(mine.records,theirs.records)[0].versions;assert.equal(both.length,2);
+ assert.deepEqual(both.map(v=>[v.board.title,v.edited.at,v.edited.device]).sort(),[['Mine',T+1000,'d1'],['Theirs',T+9000,'d2']]);
+ const noted=await a.capture(mine,space('Again',T+1000),['b'],{b:T+5000});assert.equal(noted.records[0].versions[0].edited.at,T+5000,'an offline edit keeps the time it was made, not when it synced');
+ const old=a.merge(mine.records,theirs.records).map(r=>({...r,versions:r.versions.map(({edited,...v})=>v)}));
+ const one={...mine,records:clone(old),conflicts:['b']},two={...theirs,records:clone(old),conflicts:['b']};
+ assert.equal(a.stampConflicts(one,space('Mine',T+1000).boards),true);assert.equal(a.stampConflicts(one,space('Mine',T+1000).boards),false,'only once');
+ a.stampConflicts(two,space('Theirs',T+9000).boards);assert.equal(one.records[0].versions.filter(v=>v.edited).length,1,'a device only vouches for its own version');
+ const ab=a.merge(one.records,two.records),ba=a.merge(two.records,one.records);assert.deepEqual(ab,ba,'both devices agree');assert.deepEqual(ab[0].versions.map(v=>v.edited.at).sort(),[T+1000,T+9000]);
+ console.log('conflict copies: ok');
+})().catch(e=>{console.error(e);process.exit(1)});

@@ -123,14 +123,17 @@ let armId='',armed=false;
 function arm(){if(!backgroundBridge)return;if(!armId)armId=crypto.randomUUID();const want=!backgroundSync&&hasUnsent();if(want===armed)return;armed=want;try{backgroundBridge.postMessage(JSON.stringify({id:armId,op:'arm',pending:want}))}catch{armed=false}}
 const hasUnsent=()=>!!meta?.enabled&&(generation!==cleanGeneration||!!meta.bootstrap||!recordDigest||meta.published!==recordDigest);
 function schedule(delay=EDIT_DELAY){if(meta?.enabled&&(document.visibilityState!=='hidden'||canRunHidden()))scheduler.request(Math.max(delay,retryUntil-Date.now()))}
-function changed(ids){generation++;lastEditAt=Date.now();arm();if(Array.isArray(ids)){for(const id of ids)dirtyBoards.set(id,generation)}else fullCapture=true;if(meta?.enabled){status('Pending','Live sync · waiting to send saved changes');schedule()}}
+// Offline edits are captured only once back online, so note when each one really happened.
+const editTimes=new Map();
+function changed(ids){generation++;lastEditAt=Date.now();arm();if(Array.isArray(ids)){for(const id of ids){dirtyBoards.set(id,generation);editTimes.set(id,lastEditAt)}}else fullCapture=true;if(meta?.enabled){status('Pending','Live sync · waiting to send saved changes');schedule()}}
 function settled(){if(meta.missing?.length||meta.conflicts?.length)status('Needs attention','Conflicting BOARD versions are preserved; open the cloud menu');else if(skipped.size)status('Needs attention',skipped.size+' cloud '+(skipped.size===1?'copy':'copies')+' from another device could not be read. Update this app on every device; other changes keep syncing.');else status('Synced','Live · '+new Date(lastChecked||meta.lastSynced||Date.now()).toLocaleTimeString())}
 function wake(){retryUntil=0;lastRepair=0;activeAt=Date.now();schedule(0)}
 function markPoll(files,repair){lastChecked=Date.now();if(repair)lastRepair=Date.now();for(const file of files){const created=Date.parse(file.createdTime);if(Number.isFinite(created))newest=Math.max(newest,created)}}
 
 async function persist(next,w=null,expected=state(),allowReview=false,recoveryState=null){checkBackground();diagnostic.stage('saving');SilverlightAssets.intern(next);await app.writeSync(w,next,expected,allowReview,allowReview?clone(meta):null,recoveryState);next=SilverlightAssets.resolveReferences(next);delete next.__resumeDigest;meta=next;uncommitted.clear();uncommittedFull=false;}
 // Causal clocks identify verified record content; this local digest does not change wire checksums.
-const recordClocks=records=>Object.fromEntries(records.map(r=>[r.id,JSON.stringify(r.versions.map(v=>v.clock))]));
+// Competing versions also count their edit times, so one added later still reaches the other devices.
+const recordClocks=records=>Object.fromEntries(records.map(r=>[r.id,JSON.stringify(r.versions.map(v=>r.versions.length>1&&v.edited?[v.clock,v.edited.at??0]:v.clock))]));
 const recordRevision=records=>core.revision(recordClocks(records));
 async function call(op,args={}){checkBackground();return transport.request(op,{...args,checkContinue:checkBackground,silent:true,expectedAccount:meta.account,onProgress:transferProgress})}
 function available(){checkBackground();return app.ready()&&app.canSync()&&(document.visibilityState!=='hidden'||canRunHidden())&&!transport.isManualBusy()}
@@ -162,7 +165,7 @@ async function compactIfQuiet(){
 async function captureSaved(base,current){
  if(base.bootstrap||capturedGeneration===generation)return clone(base);
  const stamp=generation,ids=fullCapture?undefined:[...dirtyBoards.keys()];
- const result=await crdt.capture(base,current,ids);capturedGeneration=stamp;if(fullCapture)uncommittedFull=true;fullCapture=false;
+ const result=await crdt.capture(base,current,ids,Object.fromEntries(editTimes));capturedGeneration=stamp;if(fullCapture)uncommittedFull=true;fullCapture=false;
  // Until the capture is persisted, a deferral can return these Boards to the dirty set instead of forcing a full capture.
  for(const [id,at]of dirtyBoards)if(at<=stamp){uncommitted.set(id,Math.max(at,uncommitted.get(id)||0));dirtyBoards.delete(id)}
  return result;
@@ -198,7 +201,7 @@ async function cycle(){
   diagnostic.stage('listing');let delta=null;
   try{delta=await transport.changes?.({...args,pageToken:changeCursor})}catch(e){if(!/HTTP 410\b/.test(e.message))throw e;changeCursor='';repair=true;delta=await transport.changes?.({...args,pageToken:''})}
   if(delta?.bootstrap)repair=true;
-  const files=(repair||!delta?await transport.list({...args,...(!repair&&newest?{after:new Date(Math.max(0,newest-OVERLAP)).toISOString()}:{})}):delta.files).filter(f=>f.appProperties?.protocol==='auto-v1'&&f.appProperties?.dataset===meta.dataset);
+  const files=(repair||!delta?await transport.list({...args,...(!repair&&newest?{after:new Date(Math.max(0,newest-OVERLAP)).toISOString()}:{})}):delta.files).filter(f=>f.appProperties?.protocol==='auto-v1'&&f.appProperties?.dataset===meta.dataset);for(const f of files)if(f.appProperties.device&&f.appProperties.platform)devicePlatforms.set(f.appProperties.device,f.appProperties.platform);
   const acceptCursor=()=>{if(delta?.cursor)changeCursor=delta.cursor};
   checkBackground();
   const knownFiles=new Set(meta.files),unseen=files.filter(f=>!knownFiles.has(f.id)&&!skipped.has(f.id));if(unseen.length)diagnostic.backlog?.(unseen.map(f=>({own:f.appProperties?.device===meta.device,platform:f.appProperties?.platform,createdAt:Date.parse(f.createdTime)})),files.length,meta.files.length);if(!unseen.length&&generation===cleanGeneration&&recordDigest&&meta.published===recordDigest&&!meta.deferred){await compactIfQuiet();checkBackground();acceptCursor();markPoll(files,repair);settled();if(backgroundSync?.active&&generation===cleanGeneration)endBackground();schedule(generation!==cleanGeneration?EDIT_DELAY:idleDelay());return}
@@ -240,7 +243,7 @@ remote.length=0;remoteClocks.clear();let projected=localOnly?{workspace:current,
   if(!projected.missing.length){core.workspace(projected.workspace);incoming=projected.workspace;
    for(const id of protectedIds){const local=current.boards.find(b=>b.id===id),remote=incoming.boards.find(b=>b.id===id);if(SilverlightAssets.fingerprint(local||null)!==SilverlightAssets.fingerprint(remote||null)){next.deferred=true;incoming.boards=incoming.boards.filter(b=>b.id!==id);if(local)incoming.boards.push(local)}}
    if(!localOnly)next=changedRemote?await observeChanged(next,incoming,protectedIds,changedRemote):{...next,seen:await crdt.observedSeen(next,incoming,protectedIds)}}
-  next.missing=projected.missing;next.conflicts=projected.conflicts;
+  next.missing=projected.missing;next.conflicts=projected.conflicts;if(next.conflicts?.length)SilverlightAuto.stampConflicts(next,current.boards);
   if(!available()){waitForWorkspace();return}
   await persist(next,incoming&&!sameBoards(current.boards,incoming.boards)?incoming:null,expected);projected=incoming=null;
   diagnostic.stage('hash');const digestGeneration=capturedGeneration,digest=await recordRevision(meta.records);
@@ -304,8 +307,8 @@ async function enable(){
   else {app.modal('Enable live sync','<p>Live sync sends saved changes between open, online devices using the same Google account and workspace. Compatible edits combine; competing edits are retained for review. Existing manual cloud copies remain available.</p>','<button id="autoEnableCancel" class="outline">Cancel</button><button id="autoEnableConfirm" class="primary">Enable live sync</button>');document.querySelector('#autoEnableCancel').onclick=transport.show;document.querySelector('#autoEnableConfirm').onclick=()=>join(crypto.randomUUID())}
  }catch(e){status('Needs attention',e.message)}finally{running=false}
 }
-let resolving=false;
-async function resolveBoard(id,index,all=false,reference=false,reviewed=JSON.stringify(meta.records.find(r=>r.id===id))){
+const devicePlatforms=new Map();let resolving=false;
+async function resolveBoard(id,index,all=false,reference=false,reviewed=reviewKey(meta.records.find(r=>r.id===id))){
  if(resolving)return;resolving=true;
  const buttons=[...document.querySelectorAll('#autoConflicts button, #autoConflictClose')];buttons.forEach(b=>b.disabled=true);
  const feedback=text=>{const el=document.querySelector('#autoResolutionStatus');if(el)el.textContent=text};
@@ -315,26 +318,21 @@ async function resolveBoard(id,index,all=false,reference=false,reviewed=JSON.str
   const deadline=Date.now()+190000;
   while(running){if(Date.now()>deadline)throw Error('The current sync has not finished. All versions are preserved; try again after checking sync diagnostics.');await new Promise(r=>setTimeout(r,100))}
   running=true;acquired=true;scheduler.cancel();
-  if(JSON.stringify(meta.records.find(r=>r.id===id))!==reviewed)throw Error('BOARD versions changed during review. Go Back and reopen Review conflicts before choosing.');
+  if(reviewKey(meta.records.find(r=>r.id===id))!==reviewed)throw Error('BOARD versions changed during review. Go Back and reopen Review conflicts before choosing.');
   feedback('Saving every version to Local recovery…');
-  const expected=state();let next=await crdt.capture(meta,app.getState());if(JSON.stringify(next.records.find(r=>r.id===id))!==reviewed)throw Error('BOARD changed locally during review. Go Back and reopen Review conflicts before choosing.');// Keeping one version discards the rest, so the recovery copy holds every version as a Board.
+  const expected=state();let next=await crdt.capture(meta,app.getState(),undefined,Object.fromEntries(editTimes));if(reviewKey(next.records.find(r=>r.id===id))!==reviewed)throw Error('BOARD changed locally during review. Go Back and reopen Review conflicts before choosing.');// Keeping one version discards the rest, so the recovery copy holds every version as a Board.
   const recovery=reference||all?null:(await crdt.projection((await crdt.resolve(next,id,0,true)).records,app.getState())).workspace;
-  next=reference?await crdt.recoverReference(next,id):await crdt.resolve(next,id,index,all);const projected=await crdt.projection(next.records,app.getState());if(projected.missing.length)throw Error('This choice would leave a BOARD STICKY pointing to a missing BOARD. Keep that BOARD, or remove its links first.');core.workspace(projected.workspace);next={...next,seen:await crdt.observedSeen(next,projected.workspace)};next.conflicts=projected.conflicts;next.missing=[];await persist(next,projected.workspace,expected,true,recovery);recordDigest=null;app.close();schedule(0);
+  next=reference?await crdt.recoverReference(next,id):await crdt.resolve(next,id,index,all);const projected=await crdt.projection(next.records,app.getState());if(projected.missing.length)throw Error('This choice would leave a BOARD STICKY pointing to a missing BOARD. Keep that BOARD, or remove its links first.');core.workspace(projected.workspace);next={...next,seen:await crdt.observedSeen(next,projected.workspace)};next.conflicts=projected.conflicts;next.missing=[];await persist(next,projected.workspace,expected,true,recovery);recordDigest=null;if(meta.conflicts?.length)conflicts('Saved. '+(meta.conflicts.length===1?'1 more Board needs':meta.conflicts.length+' more Boards need')+' a choice.');else app.close();schedule(0);
  }catch(e){feedback('Could not resolve: '+e.message);status('Needs attention',e.message)}finally{if(acquired)running=false;resolving=false;buttons.forEach(b=>b.disabled=false);schedule(0)}
 }
-function preview(html){const doc=new DOMParser().parseFromString(String(html),'text/html');doc.querySelectorAll('script,style').forEach(el=>el.remove());doc.querySelectorAll('p,div,li,br').forEach(el=>el.append(' '));return (doc.body.textContent||'').replace(/\s+/g,' ').trim().slice(0,180)}
-function describe(card){return preview(card.title||card.body||'')||card.kind||'Sticky'}
-function difference(label,cards){if(!cards.length)return '';const names=cards.slice(0,6).map(describe).map(n=>n.length>60?n.slice(0,60)+'…':n);return label+' ('+cards.length+'): '+names.join(' · ')+(cards.length>6?' · and '+(cards.length-6)+' more':'')}
-function conflicts(){
- if(!meta)return;app.modal('Review BOARD conflicts','<p><strong>Keep this one</strong> keeps that version only. The others are saved in Local recovery, not as extra Boards. <strong>Keep all</strong> makes each other version a separate Board with its own nested Boards.</p><p id="autoStatus"></p><p id="autoResolutionStatus" role="status" aria-live="polite"></p><div id="autoConflicts"></div>','<button id="autoConflictClose" class="outline">Back</button>');document.querySelector('#autoConflictClose').onclick=transport.show;const root=document.querySelector('#autoConflicts');
- const boards=app.getState().boards,add=(tag,text)=>{const el=document.createElement(tag);el.textContent=text;root.append(el);return el};
- for(const r of meta.records.filter(r=>r.versions.length>1)){const parent=boards.find(b=>b.cards.some(c=>c.kind==='nested'&&c.boardId===r.id)),title=r.versions.find(v=>v.board)?.board.title||'Deleted BOARD';add('h3',parent?parent.title+' › '+title:title);const current=boards.find(b=>b.id===r.id)||null;
-  r.versions.forEach((v,i)=>{add('h4','Version '+(i+1)+(crdt.same(v.board,current)?' · shown on this device now':''));
-   if(!v.board)add('p','This Board was deleted in this version.');else{add('p',v.board.title+' · '+v.board.cards.length+' STICKIES');const d=crdt.differences(r.versions,i),lines=[difference('Only in this version',d.only),difference('Missing from this version',d.missing),difference('Edited differently',d.changed),difference('Moved',d.moved)].filter(Boolean);for(const line of lines.length?lines:['Same Stickies; Board settings or connections differ.'])add('p',line)}
-   const b=add('button',v.board?'Keep version '+(i+1):'Keep the deletion (version '+(i+1)+')');b.className='outline';b.onclick=()=>resolveBoard(r.id,i,false,false,JSON.stringify(r))});
-  const b=add('button','Keep all as separate Boards');b.className='primary';b.onclick=()=>resolveBoard(r.id,0,true,false,JSON.stringify(r))}
- for(const id of meta.missing||[]){const b=document.createElement('button');b.className='outline';b.textContent='Keep linked BOARD: '+(meta.records.find(r=>r.id===id)?.versions.find(v=>v.previous)?.previous.title||id);b.onclick=()=>resolveBoard(id,0,false,true);root.append(b)}
- status(label,message);drawProgress(diagnostic.snapshot());
+const reviewKey=record=>JSON.stringify(record,(key,value)=>key==='edited'?undefined:value);
+function conflicts(notice=''){
+ if(!meta)return;
+ SilverlightConflictReview.show({modal:app.modal,back:transport.show,cardSize:app.cardSize,cardHTML:app.cardHTML,
+  // Boards whose versions combined by themselves also hold several versions, but there is nothing to choose.
+  records:meta.records.filter(r=>r.versions.length>1&&meta.conflicts?.includes(r.id)),boards:app.getState().boards,device:meta.device,seen:meta.seen,platforms:devicePlatforms,notice:typeof notice==='string'?notice:'',
+  missing:(meta.missing||[]).map(id=>({id,title:meta.records.find(r=>r.id===id)?.versions.find(v=>v.previous)?.previous.title||id})),
+  keep:(r,index)=>resolveBoard(r.id,index,false,false,reviewKey(r)),keepAll:r=>resolveBoard(r.id,0,true,false,reviewKey(r)),keepMissing:id=>resolveBoard(id,0,false,true)});
 }
 function decorate(){const dialog=document.querySelector('#modalRoot .modal');if(!dialog||document.querySelector('#autoSyncPanel'))return;const panel=document.createElement('section');panel.id='autoSyncPanel';panel.innerHTML='<h3>Live Google Drive sync</h3><p id="autoStatus" role="status"></p><p id="autoLastSynced"></p><section id="autoProgress" hidden style="padding:10px;border:1px solid #c8c3d0;border-radius:8px"><progress style="width:100%"></progress><p data-caption role="status"></p><details class="syncTiming"><summary>Diagnostics</summary><p data-timing></p></details></section>';const actions=document.createElement('div');actions.className='actions';
  function button(id,title,fn){const b=document.createElement('button');b.id=id;b.dataset.driveAction='';b.className='outline';b.textContent=title;b.onclick=fn;actions.append(b)}
