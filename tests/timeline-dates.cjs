@@ -27,3 +27,10 @@ r=D.reorder(r,'c','a');assert.deepEqual(titles(r),['start','c','a','b','late']);
 r=D.reorder(r,'c','late');assert.deepEqual(titles(r),['start','a','b','c','late']);
 assert.equal(D.reorder(r,'a',null),null,'a different date cannot be passed');
 console.log('timeline rearranging: ok');
+
+// Episode codes typed as dates sort among themselves, and worded dates get no made-up years on the line.
+const mixed={...D.timeline(),events:[old('first','Feb. 20th, 2022'),old('ten','S4E10'),old('six','S4E6'),old('two','S4 E2'),old('end','',2023),old('one','Season 2 Episode 1')]};
+assert.deepEqual(titles(mixed).filter(x=>['one','two','six','ten'].includes(x)),['one','two','six','ten']);
+const spread=D.layout(mixed,D.order(mixed),'time');assert.equal(spread.steps,true);assert.deepEqual([...spread.at.values()].sort((a,b)=>a-b),[.5,1.5,2.5,3.5,4.5,5.5]);
+assert.ok(!D.layout({...D.timeline(),events:[old('a','',1990),old('u',''),old('b','',2000)]},[old('a','',1990),old('u',''),old('b','',2000)],'time').steps,'numbered timelines keep their scale');
+console.log('timeline line: ok');

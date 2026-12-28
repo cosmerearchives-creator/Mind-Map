@@ -28,7 +28,7 @@ function open({host,source,change,view,remember,follow,embed=false,edit:details=
  function draw(){if(!host.isConnected||!read())return;if(!camera||embed&&!view.camera)fit();hold();paint();arrange()}
  function paint(){
   origin=camera.left;world.style.transform='';const w=W(),from=-420,to=w+420,k=camera.k,sx=x=>(x-origin)*k,out=[];
-  const eras=!book()&&!place.steps?eraRows():[];rowsBelow=eras.length?Math.max(...eras.map(e=>e.row))+1:0;const first=lineY+(book()?66:54)+rowsBelow*26+(rowsBelow?14:0)+72;
+  const eras=book()?[]:eraRows();rowsBelow=eras.length?Math.max(...eras.map(e=>e.row))+1:0;const first=lineY+(book()?66:54)+rowsBelow*26+(rowsBelow?14:0)+72;
   rails=[{y:lineY,color:personId?D.color(t,{personId}):'#2b2730',events:shown},...(personId?[]:view.lines).map((id,i)=>({id,name:D.person(t,id).name,color:D.color(t,{personId:id}),y:first+GAP*i,events:shown.filter(e=>e.personId===id)}))];
   const height=rails.length>1?rails.at(-1).y+64:first-40;world.style.height=embed?'100%':Math.max(height,surface.clientHeight-2)+'px';
   const lined=place.steps?[]:D.ticks(t,origin+from/k,origin+to/k,(small()?84:104)/k);
