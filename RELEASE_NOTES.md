@@ -1,5 +1,6 @@
 # Archives of Arcanum 0.18.21 — Several people per event
 
+- Timelines with many character lines no longer disappear when you scroll far down them.
 - An event can have more than one person. Pick one under Whose event?, then tap anyone else under Who else was there?. It appears on each of their lines. Update every device; older versions show only the first person.
 - Dates written as text are spaced evenly on the line, without made-up year marks under them.
 - Episode codes typed as a date, such as S4E6, sort by season and episode.
