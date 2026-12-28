@@ -1,3 +1,9 @@
+# Archives of Arcanum 0.18.21 — Several people per event
+
+- An event can have more than one person. Pick one under Whose event?, then tap anyone else under Who else was there?. It appears on each of their lines. Update every device; older versions show only the first person.
+- Dates written as text are spaced evenly on the line, without made-up year marks under them.
+- Episode codes typed as a date, such as S4E6, sort by season and episode.
+
 # Archives of Arcanum 0.18.20 — Rearrange timeline events
 
 - Drag an event by its handle in the timeline panel to rearrange it, or focus the handle and use the up and down arrows. Events with different dates stay in date order.
