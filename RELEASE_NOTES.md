@@ -1,3 +1,7 @@
+# Archives of Arcanum 0.18.23 — Adding people to events
+
+- Choosing someone under Who else was there? no longer scrolls the window to a blank screen.
+
 # Archives of Arcanum 0.18.22 — Spaces in names
 
 - You can type spaces again when renaming a Sticky or Board directly on the canvas.
