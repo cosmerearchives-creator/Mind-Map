@@ -1,3 +1,7 @@
+# Archives of Arcanum 0.18.22 — Spaces in names
+
+- You can type spaces again when renaming a Sticky or Board directly on the canvas.
+
 # Archives of Arcanum 0.18.21 — Several people per event
 
 - Timelines with many character lines no longer disappear when you scroll far down them.
